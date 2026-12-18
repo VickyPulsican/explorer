@@ -76,8 +76,8 @@ async function get(chain, kind, path) {
   const order = [...new Set([h.best, ...h.list.filter((e) => e.synced), ...h.list.filter((e) => e.ok && !e.synced)])].filter((e) => e && e[kind]);
   if (!order.length) throw new Error('no endpoint reachable');
   let last;
-  for (const e of order) {
-    try { return (await timed(e[kind] + path, 8000)).j; }
+  for (const e of order.slice(0, 3)) {
+    try { return (await timed(e[kind] + path, 7000)).j; }
     catch (err) { last = err; if (err.message === 'timeout' || /CORS|offline/.test(err.message)) { e.ok = false; e.synced = false; rank(chain, h.list); } }
   }
   throw last;
