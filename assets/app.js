@@ -48,7 +48,7 @@ function renderShell() {
   $('#chain-list').innerHTML = ['mainnet', 'testnet'].map((n) => { const xs = CHAINS.filter((x) => x.network === n); return xs.length ? `<li class="cap"><span>${n === 'mainnet' ? 'Mainnets' : 'Testnets'}</span><i>${xs.length}</i></li>${xs.map(item).join('')}` : ''; }).join('');
   $('#nav').innerHTML = PAGES.map(([k, l, d]) => `<a href="#/${c.id}/${k}" class="${k === route.page ? 'on' : ''}" ${k === route.page ? 'aria-current="page"' : ''}>${icon(d)}${l}</a>`).join('');
   $('#guide-link').href = c.guide;
-  $('#foot-guide').href = c.guide; $('#foot-guide').textContent = `${c.name} node guide`;
+
   const del = $('#delegate-link');
   del.hidden = !c.ourValoper;
   del.href = c.ourValoper ? `#/${c.id}/validator/${c.ourValoper}` : `#/${c.id}/validators`;
