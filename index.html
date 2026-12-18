@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vicky_Pulsican Explorer</title>
+<meta name="description" content="Multi-chain explorer by Vicky_Pulsican: blocks, validators, governance and upgrades, read live from public endpoints.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2300d1a0'/%3E%3Ctext x='32' y='42' font-family='Arial' font-weight='700' font-size='26' text-anchor='middle' fill='%2304140f'%3EVP%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/app.css">
+<script>try{var t=localStorage.getItem('vp-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<div class="app">
+  <aside class="side" aria-label="Sidebar">
+    <a class="brand" href="#/"><span class="logo">VP</span><span><b>Vicky_Pulsican</b><small>Explorer</small></span></a>
+    <div class="picker">
+      <button type="button" id="chain-btn" class="chain-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="chain-pop"></button>
+      <div id="chain-pop" class="chain-pop" hidden>
+        <span class="cap">Mainnets</span>
+        <ul id="chain-list"></ul>
+      </div>
+    </div>
+    <span class="cap">Explore</span>
+    <nav id="nav" class="nav" aria-label="Explorer"></nav>
+    <div class="side-foot">
+      <a id="guide-link" class="ghost" href="https://vickypulsican.com/guide.html" target="_blank" rel="noopener">Node guide &amp; peers <span aria-hidden="true">↗</span></a>
+      <a id="delegate-link" class="cta" href="#/">Delegate to Vicky_Pulsican</a>
+      <a class="home" href="https://vickypulsican.com">vickypulsican.com</a>
+    </div>
+  </aside>
+  <div class="body">
+    <header class="top">
+      <button type="button" id="menu-btn" class="icon-btn menu" aria-label="Open menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <form id="search" class="search" role="search">
+        <label for="q" class="sr">Search</label>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="Search block height, tx hash, address or validator" autocomplete="off">
+        <kbd>/</kbd>
+      </form>
+      <a id="ep-pill" class="pill" href="#/" title="Endpoint in use"></a>
+      <button type="button" id="theme-btn" class="icon-btn" aria-label="Switch light or dark theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+    </header>
+    <p id="search-msg" class="search-msg" role="status"></p>
+    <main id="view" tabindex="-1"></main>
+    <footer class="foot">Data comes straight from public chain endpoints. Delegations are non-custodial. · <a href="https://github.com/VickyPulsican/explorer">Source on GitHub</a></footer>
+  </div>
+</div>
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>

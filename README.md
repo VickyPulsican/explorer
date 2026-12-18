@@ -1,0 +1,26 @@
+# Vicky_Pulsican Explorer
+
+Multi-chain explorer at **[explorer.vickypulsican.com](https://explorer.vickypulsican.com)**. Cosmos chains first (LUXA, GenesisL1), more to follow.
+
+- Static site: plain HTML, CSS and JavaScript modules, no build step and no backend.
+- Your browser reads chain data straight from public RPC/REST endpoints. Our own endpoints are used first; if one is down or behind, the explorer switches to the next healthy one (see the **Endpoints** page).
+- Chains and endpoints live in [`assets/chains.js`](assets/chains.js).
+
+## Status
+
+| Phase | What | State |
+|---|---|---|
+| 0 | Screen designs | done |
+| 1 | App shell, chain picker, endpoint failover, live overview, deploy | **live** |
+| 2 | Blocks, transactions, accounts, validators, governance pages | next |
+| 4 | Upgrade board, validator health, Keplr delegate | planned |
+
+## Run locally
+
+```bash
+python3 -m http.server 8080   # then open http://localhost:8080
+```
+
+## Deploy
+
+The server pulls `main` every 5 minutes with [`scripts/deploy.sh`](scripts/deploy.sh) and copies the files to the web folder.
