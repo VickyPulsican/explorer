@@ -20,7 +20,6 @@ const PAGES = [
 ];
 
 let route = { chain: CHAINS[0], page: 'overview' };
-let timer = null;
 
 function parse() {
   const [, c, p, arg] = (location.hash || '').split('/');
@@ -65,7 +64,7 @@ onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpo
 /* ---------- views ---------- */
 const main = () => $('#view');
 
-async function viewOverview() {
+async function viewOverview(ctx) {
   const c = route.chain;
   main().innerHTML = `
     <div class="head"><div><h1>${esc(c.name)} <span class="tag">${esc(c.chainId)}</span></h1>
@@ -88,7 +87,7 @@ async function viewOverview() {
   };
 
   async function tick(first) {
-    if (route.page !== 'overview' || route.chain !== c) return;
+    if (!ctx.current()) return;
     try {
       const latest = await latestBlock(c);
       const h = +latest.header.height;
@@ -140,7 +139,8 @@ async function viewOverview() {
       } else if (h > lastH) {
         const add = [latest];
         for (let i = h - 1; i > lastH && add.length < 4; i--) add.push(await block(i).catch(() => null));
-        blocks = [...add.filter(Boolean), ...blocks].slice(0, 8);
+        const seen = new Set();
+        blocks = [...add.filter(Boolean), ...blocks].filter((b) => !seen.has(b.header.height) && seen.add(b.header.height)).sort((a, b) => b.header.height - a.header.height).slice(0, 8);
         const el = $('#hgt'); if (el) el.textContent = fmt(h);
       }
       lastH = h;
@@ -151,7 +151,7 @@ async function viewOverview() {
     }
   }
   await tick(true);
-  timer = setInterval(() => tick(false), 6000);
+  ctx.every(6000, () => tick(false));
 }
 
 function viewEndpoints() {
@@ -179,7 +179,6 @@ function viewSoon() {
 }
 
 function go() {
-  clearInterval(timer);
   route = parse();
   renderShell();
   document.body.classList.remove('menu-open');
@@ -194,7 +193,7 @@ function go() {
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
   if (r.sub === 'account') return viewAccount(ctx, r.arg);
   if (r.sub === 'proposal') return viewProposal(ctx, r.arg);
-  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx) }[r.page] || viewSoon)();
+  ({ overview: () => viewOverview(ctx), endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */
