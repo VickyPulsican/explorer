@@ -58,7 +58,7 @@ function renderPill() {
   pill.href = `#/${route.chain.id}/endpoints`;
   if (!h.at) { pill.innerHTML = '<span class="dot wait"></span>Connecting…'; return; }
   pill.innerHTML = b
-    ? `<span class="dot live"></span>${esc(new URL(route.chain.blocksVia === 'rpc' ? b.rpc : b.api).host)} <span class="muted">· ${b.ms} ms${h.manual ? ' · chosen' : ''}</span>`
+    ? `<span class="dot live"></span>${esc(b.name)}${h.manual ? ' <span class="muted">· chosen</span>' : ''}`
     : '<span class="dot bad"></span>No endpoint reachable';
 }
 onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpoints' && c === route.chain) viewEndpoints(); });
