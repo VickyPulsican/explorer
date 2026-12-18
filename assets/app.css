@@ -361,3 +361,25 @@ h2{font-size:17px;letter-spacing:-.3px}.sect h2{font-size:16px}
 .ccard-go{font-size:13px;font-weight:600;color:color-mix(in srgb,var(--c) 70%,var(--text));display:flex;align-items:center;gap:6px}
 .ccard-go span{transition:transform .25s}.ccard:hover .ccard-go span{transform:translateX(4px)}
 body.is-home .nav a.on{background:none}body.is-home .nav a.on::before{display:none}body.is-home .nav a.on svg{color:inherit}
+/* social links in the hero */
+.socs{display:flex;gap:6px;margin-bottom:10px}
+.soc{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--muted);background:var(--card2);border:1px solid var(--line);transition:color .2s,border-color .2s,transform .2s,background .2s}
+.soc:hover{color:#fff;transform:translateY(-2px);border-color:color-mix(in srgb,var(--chain) 60%,var(--line));background:color-mix(in srgb,var(--chain) 25%,var(--card2))}
+/* market */
+.market{display:grid;grid-template-columns:minmax(260px,1fr) 1.4fr;gap:20px;align-items:center;padding:22px 24px}
+.mk-l{display:flex;flex-direction:column;gap:6px}
+.mk-price{font-family:var(--display);font-size:44px;font-weight:600;letter-spacing:-1.6px;line-height:1.05}
+.mk-chg{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;font-weight:600}
+.mk-r{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}
+.spark{width:100%;height:120px;display:block}
+@media (max-width:800px){.market{grid-template-columns:1fr}.mk-r{align-items:stretch}}
+/* liveness */
+.lv{display:flex;flex-direction:column;padding:4px 10px 12px}
+.lv-row{display:grid;grid-template-columns:auto 1fr minmax(150px,42%);align-items:center;gap:12px;padding:10px;border-radius:12px;color:var(--text);transition:background .2s}
+.lv-row:hover{background:color-mix(in srgb,var(--chain) 7%,transparent);text-decoration:none}
+.lv-name{display:flex;flex-direction:column;min-width:0}.lv-name b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lv-name small{font-size:11.5px}
+.lv-m{display:flex;flex-direction:column;gap:6px;align-items:flex-end}.lv-m b{font-family:var(--display);font-size:13.5px;font-weight:600}
+.lvbar{width:100%;height:6px;border-radius:4px;background:var(--chip);overflow:hidden}.lvbar span{display:block;height:100%;border-radius:4px}
+/* parameter cards */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.pgrid .kv{padding:9px 0}

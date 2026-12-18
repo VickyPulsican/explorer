@@ -9,6 +9,7 @@ import { viewAccount } from './account.js';
 import { viewGov, viewProposal } from './gov.js';
 import { viewUpgrades } from './upgrades.js';
 import { viewHome } from './home.js';
+import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -74,17 +75,22 @@ async function viewOverview(ctx) {
   const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', b: 'M6 11V7a6 6 0 0 1 12 0v4M5 11h14v10H5z', v: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4' };
   main().innerHTML = `
     <section class="hero">
-      <div class="hero-l">${badge(c, 'xl')}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'}</span><h1>${esc(c.name)}</h1>
+      <div class="hero-l">${badge(c, 'xl')}<div class="hero-t"><div class="socs">${linksRow(c)}</div><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'}</span><h1>${esc(c.name)}</h1>
         <p class="sub">Blocks, validators and governance, read live from public endpoints. Ours first, community ones as backup.</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span>
         <div class="nextblk" aria-hidden="true"><span id="nb"></span></div><span class="small muted" id="nbt">&nbsp;</span></div>
     </section>
+    ${c.coingecko ? '<div id="market"><div class="card pad muted">Loading market price…</div></div>' : ''}
     <div class="grid4" id="stats">${[['Block height', 'h'], ['Avg block time', 't'], ['Bonded ratio', 'b'], ['Active validators', 'v']].map(([l, k]) => stat(l, '<span class="sk"></span>', '&nbsp;', '', IC[k])).join('')}</div>
     <div id="ourval"></div>
     <div class="grid2">
       ${card(`<div class="sect"><h2>Latest blocks</h2></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:24%">Height</th><th scope="col" style="width:46%">Proposer</th><th scope="col" style="width:10%" class="r">Txs</th><th scope="col" style="width:20%" class="r">Time</th></tr></thead><tbody id="blocks"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
-      ${card(`<div class="sect"><h2>Chain parameters</h2></div><div class="pad kvs" id="params"><span class="muted">Loading…</span></div>`)}
-    </div>`;
+      <div id="live">${card('<div class="pad muted">Loading signing data…</div>')}</div>
+    </div>
+    <div id="pg"></div>`;
+  if (c.coingecko) marketCard(c, $('#market'));
+  liveness(c, $('#live'));
+  paramsGrid(c, $('#pg'));
   let blocks = [];
   let lastH = 0;
   const vals = validators(c).catch(() => ({ byHex: new Map(), active: [] }));
@@ -131,21 +137,10 @@ async function viewOverview(ctx) {
           stat('Bonded ratio', ratio ? ratio.toFixed(1) + '%' : '—', bonded ? `${short(bonded)} ${c.symbol} staked` : '&nbsp;', ratio ? bar(ratio) : '', IC.b),
           stat('Active validators', fmt(active.length), maxv ? `of ${maxv} slots` : 'bonded', '', IC.v),
         ].join('');
-        const sp = slashing?.params;
-        const unb = staking?.params?.unbonding_time ? Math.round(parseInt(staking.params.unbonding_time) / 86400) + ' days' : '—';
-        $('#params').innerHTML = [
-          kv('Inflation', inflation ? (parseFloat(inflation.inflation) * 100).toFixed(2) + '%' : '—'),
-          kv('Total supply', total ? `${short(total)} ${c.symbol}` : '—'),
-          kv('Unbonding time', unb),
-          kv('Signed blocks window', sp ? fmt(sp.signed_blocks_window) + ' blocks' : '—'),
-          kv('Min signed per window', sp ? (parseFloat(sp.min_signed_per_window) * 100).toFixed(0) + '%' : '—'),
-          kv('Downtime jail', sp ? Math.round(parseInt(sp.downtime_jail_duration) / 60) + ' min' : '—'),
-          kv('Downtime slash', sp ? (parseFloat(sp.slash_fraction_downtime) * 100).toFixed(2) + '%' : '—'),
-          kv('Double-sign slash', sp ? (parseFloat(sp.slash_fraction_double_sign) * 100).toFixed(0) + '%' : '—'),
-        ].join('');
+
         if (c.ourValoper) {
           const v = await api(c, `/cosmos/staking/v1beta1/validators/${c.ourValoper}`).catch(() => null);
-          if (v) {
+          if (v?.validator) {
             const x = v.validator, vp = amount(c, x.tokens), share = bonded ? (vp / bonded) * 100 : null;
             const ok = x.status === 'BOND_STATUS_BONDED' && !x.jailed;
             $('#ourval').innerHTML = `<a class="card ourv" href="#/${c.id}/validator/${c.ourValoper}"><span class="av big pic own" style="background-image:url(assets/avatar.png)" aria-hidden="true"></span>
