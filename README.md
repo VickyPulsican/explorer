@@ -14,7 +14,8 @@ Multi-chain explorer at **[explorer.vickypulsican.com](https://explorer.vickypul
 | 1 | App shell, chain picker, endpoint failover, live overview, deploy | **live** |
 | 2 | Validators list + validator page (uptime, health, last 50 blocks) | **live** |
 | 2 | Blocks list + block detail (signatures, tx hashes), go to height | **live** |
-| 2 | Transactions, accounts, governance pages | next |
+| 2 | Transactions list + tx detail (decoded messages, raw JSON), search by hash | **live** |
+| 2 | Accounts, governance pages | next |
 | 4 | Upgrade board, validator health, Keplr delegate | planned |
 
 ## Run locally

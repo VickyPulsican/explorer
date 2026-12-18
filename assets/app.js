@@ -4,6 +4,7 @@ import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, err
 import { validators, params } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
 import { viewBlocks, viewBlock } from './blocks.js';
+import { viewTxs, viewTx } from './tx.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -180,7 +181,8 @@ function go() {
     every: (ms, fn) => { const id = setInterval(() => { if (route !== r) return clearInterval(id); fn().catch(() => {}); }, ms); } };
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
   if (r.sub === 'block') return viewBlock(ctx, r.arg);
-  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx) }[r.page] || viewSoon)();
+  if (r.sub === 'tx') return viewTx(ctx, r.arg);
+  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */
@@ -199,12 +201,13 @@ $('#search').onsubmit = async (e) => {
   if (!q) return;
   if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
   if (/^\d+$/.test(q)) { location.hash = `#/${c.id}/block/${q}`; $('#q').value = ''; return; }
+  if (/^(0x)?[0-9A-Fa-f]{64}$/.test(q)) { location.hash = `#/${c.id}/tx/${q.replace(/^0x/, '').toUpperCase()}`; $('#q').value = ''; return; }
   try {
     const { all } = await validators(c);
     const hit = all.find((v) => v.moniker.toLowerCase() === q.toLowerCase()) || all.find((v) => v.moniker.toLowerCase().includes(q.toLowerCase()));
     if (hit) { location.hash = `#/${c.id}/validator/${hit.op}`; $('#q').value = ''; return; }
   } catch {}
-  say(/^[0-9A-Fa-f]{64}$/.test(q) || q.startsWith(c.prefix + '1') ? 'Transaction and account search arrive in the next update.' : 'No validator matches that name.');
+  say(q.startsWith(c.prefix + '1') ? 'Account pages arrive in the next update.' : 'No validator matches that name.');
 };
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); } });
 setInterval(() => document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = ago(el.dataset.t))), 1000);

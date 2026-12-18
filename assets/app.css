@@ -120,3 +120,11 @@ a.who{color:var(--text)}a.who:hover{text-decoration:none}a.who:hover b{color:var
 .h1m{font-size:26px;letter-spacing:0}
 .sigs{display:grid;grid-template-columns:repeat(auto-fill,minmax(16px,1fr));gap:4px}
 .sig{aspect-ratio:1;border-radius:3px;background:var(--ok)}.sig.miss{background:var(--bad)}
+/* transactions */
+.small-val{font-size:20px!important}
+.msg{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.msghead{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;background:var(--card2);border-bottom:1px solid var(--line)}
+.msg .pad{padding:4px 16px 8px}
+.jsonmini{margin:0;white-space:pre-wrap;text-align:left;max-height:240px;overflow:auto;font-size:12px}
+.jsonbox{margin:0;padding:16px;border-radius:12px;background:var(--card2);border:1px solid var(--line);max-height:640px;overflow:auto;font-size:12px;white-space:pre}
+.kv b .m{font-weight:500}
