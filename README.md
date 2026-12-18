@@ -6,21 +6,17 @@ Multi-chain explorer at **[explorer.vickypulsican.com](https://explorer.vickypul
 - Your browser reads chain data straight from public RPC/REST endpoints. Our own endpoints are used first; if one is down or behind, the explorer switches to the next healthy one (see the **Endpoints** page).
 - Chains and endpoints live in [`assets/chains.js`](assets/chains.js).
 
-## Status
+## Status: v1.0 (locked 19 Dec 2026)
 
-| Phase | What | State |
-|---|---|---|
-| 0 | Screen designs | done |
-| 1 | App shell, chain picker, endpoint failover, live overview, deploy | **live** |
-| 2 | Validators list + validator page (uptime, health, last 50 blocks) | **live** |
-| 2 | Blocks list + block detail (signatures, tx hashes), go to height | **live** |
-| 2 | Transactions list + tx detail (decoded messages, raw JSON), search by hash | **live** |
-| 2 | Account page (balances, delegations, rewards, recent txs), governance (live tally, countdown, our vote), proposal page | **live** |
-| 3 | Choose the endpoint by hand (Use this / Back to Auto) | **live** |
-| 4 | Upgrade board (countdown, PKT/UTC, checksum steps, history), Delegate with Keplr | **live** |
-| 5 | More Cosmos chains: MuCoin (mainnet), Atlas DePIN and Worrell (testnets) | **live** |
-| 6 | Launch: website menu, posts, chain-registry | next |
-| 4 | Upgrade board, validator health, Keplr delegate | planned |
+| Area | What is live |
+|---|---|
+| Chains | LUXA, GenesisL1, MuCoin (mainnets) · Atlas DePIN, Worrell (testnets) |
+| Pages | Home (all chains), overview (market price, missed blocks, parameters, node info), blocks, transactions, accounts, validators + validator page, governance + proposal page, upgrade board, endpoints |
+| Endpoints | Ours first, official and community fallbacks, automatic failover, manual choice per chain |
+| Delegation | Delegate with Keplr (LUXA) |
+| Look | Same design and crimson brand colour as vickypulsican.com |
+
+Next: launch posts (X, Discord), listing in the cosmos chain-registry, more chains.
 
 ## Run locally
 
