@@ -1,52 +1,73 @@
 // Endpoint manager: probes every endpoint of a chain, picks the best healthy one
 // (ours first when it is in sync), fails over on errors, re-probes every minute.
-const TIMEOUT = 6000;
+// Pages do not wait for slow endpoints: the first good answer (ours, or any after 1.2 s) is used at once.
+const TIMEOUT = 5000;
 const LAG_OK = 5; // blocks behind the highest seen height that still count as in sync
-const state = new Map(); // chainId -> { list: [...], best, at }
+const state = new Map(); // chainId -> { list, best, at }
+const inflight = new Map();
 const listeners = new Set();
 export const onHealth = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 const emit = (chain) => listeners.forEach((fn) => fn(chain, health(chain)));
 
-async function timed(url) {
+async function timed(url, ms = TIMEOUT) {
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), TIMEOUT);
+  const t = setTimeout(() => ctl.abort(), ms);
   const t0 = performance.now();
   try {
-    const r = await fetch(url, { signal: ctl.signal, headers: { accept: 'application/json' } });
+    const r = await fetch(url, { signal: ctl.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json();
     return { j, ms: Math.round(performance.now() - t0) };
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'timeout' : e.message === 'Failed to fetch' ? 'no CORS or offline' : e.message);
   } finally { clearTimeout(t); }
 }
 
-export async function probe(chain) {
-  const list = await Promise.all(chain.endpoints.map(async (e) => {
-    try {
-      const { j, ms } = await timed(e.api + '/cosmos/base/tendermint/v1beta1/blocks/latest');
-      return { ...e, ok: true, ms, height: +j.block.header.height };
-    } catch (err) {
-      return { ...e, ok: false, ms: null, height: 0, error: String(err.message || err) };
-    }
-  }));
-  const top = Math.max(0, ...list.map((e) => e.height));
-  list.forEach((e) => { e.lag = e.ok ? top - e.height : null; e.synced = e.ok && e.lag <= LAG_OK; });
+function rank(chain, list) {
+  const top = Math.max(0, ...list.map((e) => e.height || 0));
+  list.forEach((e) => { if (e.ok !== undefined) { e.lag = e.ok ? top - e.height : null; e.synced = e.ok && e.lag <= LAG_OK; } });
   const ranked = list.filter((e) => e.synced).sort((a, b) => (b.ours === true) - (a.ours === true) || a.ms - b.ms);
   state.set(chain.id, { list, best: ranked[0] || null, at: Date.now() });
   emit(chain);
-  return state.get(chain.id);
+}
+
+export function probe(chain) {
+  if (inflight.has(chain.id)) return inflight.get(chain.id);
+  const list = chain.endpoints.map((e) => ({ ...e }));
+  const p = new Promise((resolve) => {
+    let done = 0, settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(state.get(chain.id)); } };
+    setTimeout(() => { if (list.some((e) => e.ok)) finish(); }, 1200);
+    list.forEach((e) => {
+      timed(e.api + '/cosmos/base/tendermint/v1beta1/blocks/latest')
+        .then(({ j, ms }) => Object.assign(e, { ok: true, ms, height: +(j.block || j.sdk_block).header.height, error: null }))
+        .catch((err) => Object.assign(e, { ok: false, ms: null, height: 0, error: err.message }))
+        .finally(() => {
+          done++;
+          rank(chain, list);
+          const h = state.get(chain.id);
+          if (h.best?.ours || done === list.length) finish();
+          if (done === list.length) inflight.delete(chain.id);
+        });
+    });
+  });
+  inflight.set(chain.id, p);
+  return p;
 }
 
 export const health = (chain) => state.get(chain.id) || { list: [], best: null, at: 0 };
 
-// GET a REST path, best endpoint first, then the others in order.
+// GET a REST path, best endpoint first, then the other healthy ones.
 export async function api(chain, path) {
   let h = health(chain);
-  if (!h.at || Date.now() - h.at > 60000) h = await probe(chain);
-  const order = [h.best, ...h.list.filter((e) => e.ok && e !== h.best), ...h.list.filter((e) => !e.ok)].filter(Boolean);
+  if (!h.best) h = await probe(chain);
+  else if (Date.now() - h.at > 60000) probe(chain);
+  const order = [h.best, ...h.list.filter((e) => e.synced && e !== h.best), ...h.list.filter((e) => e.ok && !e.synced)].filter(Boolean);
+  if (!order.length) throw new Error('no endpoint reachable');
   let last;
   for (const e of order) {
-    try { return (await timed(e.api + path)).j; }
-    catch (err) { last = err; if (e === h.best) { probe(chain); } }
+    try { return (await timed(e.api + path, 8000)).j; }
+    catch (err) { last = err; if (err.message === 'timeout' || /CORS|offline/.test(err.message)) { e.ok = false; e.synced = false; rank(chain, h.list); } }
   }
-  throw last || new Error('no endpoint answered');
+  throw last;
 }

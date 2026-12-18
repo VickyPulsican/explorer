@@ -153,7 +153,7 @@ function viewEndpoints() {
   const rows = (h.list.length ? h.list : c.endpoints).map((e) => `<tr>
     <td><b>${esc(e.name)}</b>${e.ours ? ' <span class="chip">ours</span>' : ''}${h.best === e ? ' <span class="chip blue">in use</span>' : ''}</td>
     <td class="m muted">${esc(new URL(e.api).host)}</td>
-    <td>${e.ok === undefined ? '<span class="muted">…</span>' : e.ok ? (e.synced ? '<span class="ok">● in sync</span>' : '<span class="warn">● behind</span>') : `<span class="bad">● down</span>`}</td>
+    <td>${e.ok === undefined ? '<span class="muted">checking…</span>' : e.ok ? (e.synced ? '<span class="ok">● in sync</span>' : '<span class="warn">● behind</span>') : `<span class="bad" title="${esc(e.error || '')}">● down</span><br><small class="muted">${esc(e.error || '')}</small>`}</td>
     <td class="r m">${e.height ? fmt(e.height) : '—'}</td><td class="r">${e.lag ?? '—'}</td><td class="r">${e.ms ? e.ms + ' ms' : '—'}</td></tr>`).join('');
   main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">Every ${esc(c.name)} endpoint this explorer can use. It picks ours when it is in sync, otherwise the fastest one that is.</p></div>
     <button type="button" class="btn" id="reprobe">Check again</button></div>

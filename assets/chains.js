@@ -9,6 +9,7 @@ export const CHAINS = [
     endpoints: [
       { name: 'Vicky_Pulsican', ours: true, rpc: 'https://luxa-rpc.vickypulsican.com', api: 'https://luxa-api.vickypulsican.com' },
       { name: 'LUXA official', rpc: 'https://rpc.luxaecosystem.xyz', api: 'https://api.luxaecosystem.xyz' },
+      { name: 'UTSA', rpc: 'https://t-luxa.rpc.utsa.tech', api: 'https://t-luxa.api.utsa.tech' },
       { name: 'ValidatorSG', rpc: 'https://luxa-rpc.validatorsg.com', api: 'https://luxa-api.validatorsg.com' },
       { name: 'OneNov', rpc: 'https://luxa-rpc.onenov.xyz', api: 'https://luxa-api.onenov.xyz' },
       { name: 'NodeSafe', rpc: 'https://rpc.nodesafe-app.xyz/luxa', api: 'https://api.nodesafe-app.xyz/luxa' },
