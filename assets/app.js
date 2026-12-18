@@ -1,7 +1,7 @@
 import { CHAINS, chainById } from './chains.js';
 import { api, probe, health, onHealth, pin, pinned } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
-import { validators, params, latestBlock, block as getBlock } from './data.js';
+import { validators, params, latestBlock, block as getBlock, blockTime } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
 import { viewBlocks, viewBlock } from './blocks.js';
 import { viewTxs, viewTx } from './tx.js';
@@ -48,6 +48,7 @@ function renderShell() {
   $('#chain-list').innerHTML = ['mainnet', 'testnet'].map((n) => { const xs = CHAINS.filter((x) => x.network === n); return xs.length ? `<li class="cap"><span>${n === 'mainnet' ? 'Mainnets' : 'Testnets'}</span><i>${xs.length}</i></li>${xs.map(item).join('')}` : ''; }).join('');
   $('#nav').innerHTML = PAGES.map(([k, l, d]) => `<a href="#/${c.id}/${k}" class="${k === route.page ? 'on' : ''}" ${k === route.page ? 'aria-current="page"' : ''}>${icon(d)}${l}</a>`).join('');
   $('#guide-link').href = c.guide;
+  $('#foot-guide').href = c.guide; $('#foot-guide').textContent = `${c.name} node guide`;
   const del = $('#delegate-link');
   del.hidden = !c.ourValoper;
   del.href = c.ourValoper ? `#/${c.id}/validator/${c.ourValoper}` : `#/${c.id}/validators`;
@@ -55,6 +56,17 @@ function renderShell() {
   if (route.page !== 'home') document.title = `${PAGES.find(([k]) => k === route.page)[1]} · ${c.name} · Vicky_Pulsican Explorer`;
   renderPill();
 }
+
+async function renderStatus() {
+  const c = route.chain, h = health(c), el = $('#net-status'); if (!el) return;
+  const ok = h.best && !h.pinnedDown, any = h.list.some((e) => e.ok);
+  const st = !h.at ? ['wait', 'Checking'] : ok ? ['live', 'Healthy'] : any ? ['wait', 'Degraded'] : ['bad', 'Offline'];
+  const next = h.at ? Math.max(0, 60 - Math.round((Date.now() - h.at) / 1000)) : null;
+  let bt = '';
+  try { bt = (await blockTime(c)).toFixed(1) + ' s'; } catch {}
+  el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b><small>${bt ? `avg block ${bt} · ` : ''}${next !== null ? `next check ${next}s` : ''}</small></span>`;
+}
+setInterval(renderStatus, 1000);
 
 function renderPill() {
   const h = health(route.chain), b = h.best;
@@ -76,7 +88,7 @@ async function viewOverview(ctx) {
   main().innerHTML = `
     <section class="hero">
       <div class="hero-l">${badge(c, 'xl')}<div class="hero-t"><div class="socs">${linksRow(c)}</div><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'}</span><h1>${esc(c.name)}</h1>
-        <p class="sub">Blocks, validators and governance, read live from public endpoints. Ours first, community ones as backup.</p></div></div>
+        <p class="sub">${esc(c.about || 'Blocks, validators and governance, read live from public endpoints.')}</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span>
         <div class="nextblk" aria-hidden="true"><span id="nb"></span></div><span class="small muted" id="nbt">&nbsp;</span></div>
     </section>

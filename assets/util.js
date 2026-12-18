@@ -12,7 +12,8 @@ export const icon = (d, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0
 export const card = (inner, cls = '') => `<section class="card ${cls}">${inner}</section>`;
 export const stat = (label, value, note, extra = '', ico = '') => `<div class="card stat">${ico ? `<span class="sico" aria-hidden="true">${icon(ico, 18)}</span>` : ''}<span class="lbl">${label}</span><span class="val">${value}</span><span class="note">${note}</span>${extra}</div>`;
 export const bar = (p, color = 'var(--accent)') => `<div class="bar"><span style="width:${Math.max(0, Math.min(100, p))}%;background:${color}"></span></div>`;
-export const kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
+export const tip = (t) => t ? ` <span class="tip" tabindex="0" role="note" aria-label="${esc(t)}" data-tip="${esc(t)}">?</span>` : '';
+export const kv = (k, v, t = '') => `<div class="kv"><span>${k}${tip(t)}</span><b>${v}</b></div>`;
 export const errBox = (e) => card(`<div class="pad err">Could not load data from any endpoint (${esc(e.message || e)}). It retries on its own; the Endpoints page shows which ones answer.</div>`);
 const colors = ['#4f46e5', '#b45309', '#0e7490', '#be185d', '#4d7c0f', '#7c3aed', '#9f1239', '#155e75'];
 export const avatarColor = (s) => colors[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % colors.length];

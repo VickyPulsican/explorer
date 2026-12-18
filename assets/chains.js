@@ -5,7 +5,8 @@ export const CHAINS = [
     id: 'luxa', logo: 'assets/logos/luxa.png', name: 'LUXA Network', short: 'LX', chainId: 'luxa-1', network: 'mainnet',
     links: { web: 'https://luxaecosystem.xyz', x: 'https://x.com/luxaecosystem', telegram: 'https://t.me/LuxaCommunity', discord: 'https://discord.gg/uTFweju28M' },
     color: '#1d8fd8', denom: 'uluxa', symbol: 'LUXA', decimals: 6, prefix: 'luxa',
-    guide: 'https://vickypulsican.com/guide.html',
+    guide: 'https://vickypulsican.com/guide.html?g=luxa-validator',
+    about: 'LUXA is a Cosmos SDK mainnet with CosmWasm smart contracts. Its LUXA token pays fees and secures the chain through proof-of-stake.',
     ourValoper: 'luxavaloper1y7jqye7t7v5s6aa2960s4xq4lqsy6glaseky77',
     binary: 'luxad', home: '$HOME/.luxa', service: 'luxad',
     // Keplr: lets visitors delegate from the explorer (coin type and gas prices from the cosmos chain-registry)
@@ -24,7 +25,8 @@ export const CHAINS = [
     id: 'genesisl1', logo: 'assets/logos/genesisl1.png', name: 'GenesisL1', short: 'L1', chainId: 'genesis_29-2', network: 'mainnet',
     links: { web: 'https://genesisl1.com', x: 'https://x.com/genesis_L1', telegram: 'https://t.me/Genesis_L1' }, coingecko: 'genesisl1',
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
-    guide: 'https://vickypulsican.com/guide.html',
+    guide: 'https://vickypulsican.com/guide.html?g=genesisl1-validator',
+    about: 'GenesisL1 is a public, EVM-compatible Layer 1 for verifiable data, machine-learning models and digital assets. L1 is its native coin for gas, staking and governance.',
     ourValoper: 'genesisvaloper1hvan9p4ghg6xz26ksgw9vkhghkvxfq0shh60n2',
     binary: 'genesisd', home: '$HOME/.genesisd', service: 'genesisd',
     // GenesisL1's REST block endpoints do not answer reliably, so blocks and heights come from CometBFT RPC
@@ -43,7 +45,8 @@ export const CHAINS = [
     id: 'mucoin', logo: 'assets/logos/mucoin.png', name: 'MuCoin', short: 'MU', chainId: 'mucoin-1', network: 'mainnet',
     links: { discord: 'https://discord.gg/SueMUWyfqJ' },
     color: '#7c3aed', denom: 'umuc', symbol: 'MUC', decimals: 6, prefix: 'muc',
-    guide: 'https://vickypulsican.com/guide.html',
+    guide: 'https://vickypulsican.com/guide.html?g=mucoin-validator',
+    about: 'MuCoin is a Cosmos SDK mainnet. Its MUC token pays fees and secures the network through proof-of-stake.',
     ourValoper: 'mucvaloper1gjyc6xz6n5z26zdw0l60ynlt57uek7ak3d5pfm',
     binary: 'mucoind', home: '$HOME/.mucoin', service: 'mucoind',
     endpoints: [
@@ -56,7 +59,8 @@ export const CHAINS = [
     id: 'atlas', logo: 'assets/logos/atlas.png', name: 'Atlas DePIN', short: 'AT', chainId: 'itineraria-1', network: 'testnet',
     links: { discord: 'https://discord.gg/r3KPXrqK9D' },
     color: '#0d9488', denom: 'uatl', symbol: 'ATL', decimals: 6, prefix: 'atl',
-    guide: 'https://vickypulsican.com/guide.html',
+    guide: 'https://vickypulsican.com/guide.html?g=atlas-depin-validator',
+    about: 'Atlas DePIN is a testnet for decentralised physical infrastructure, where storage providers run next to the validators.',
     ourValoper: 'atlvaloper1sk775y3ln377fpr07q33yulup0srvktnz4tcn5',
     binary: 'atlasd', home: '$HOME/.atlas', service: 'atlasd',
     endpoints: [
@@ -68,7 +72,8 @@ export const CHAINS = [
     id: 'worrell', logo: 'assets/logos/worrell.png', name: 'Worrell', short: 'WO', chainId: 'worrell-testnet-2', network: 'testnet',
     links: { web: 'https://worrellchain.com', telegram: 'https://t.me/worrellvalidators' },
     color: '#c2410c', denom: 'uworrell', symbol: 'WORRELL', decimals: 6, prefix: 'worrell',
-    guide: 'https://vickypulsican.com/guide.html',
+    guide: 'https://vickypulsican.com/guide.html?g=worrell-testnet-2-validator',
+    about: 'Worrell is a Cosmos SDK chain in public testnet (worrell-testnet-2), run by an open set of community validators.',
     ourValoper: '',
     binary: 'worrelld', home: '$HOME/.worrell', service: 'worrelld',
     endpoints: [
