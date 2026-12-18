@@ -3,6 +3,7 @@ import { api, probe, health, onHealth } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
 import { validators, params } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
+import { viewBlocks, viewBlock } from './blocks.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -21,6 +22,8 @@ function parse() {
   const [, c, p, arg] = (location.hash || '').split('/');
   const chain = chainById(c) || CHAINS[0];
   if (p === 'validator' && arg) return { chain, page: 'validators', sub: 'validator', arg: decodeURIComponent(arg) };
+  if (p === 'block' && arg) return { chain, page: 'blocks', sub: 'block', arg };
+  if (p === 'tx' && arg) return { chain, page: 'txs', sub: 'tx', arg };
   const page = PAGES.some(([k]) => k === p) ? p : 'overview';
   return { chain, page };
 }
@@ -74,7 +77,7 @@ async function viewOverview() {
   async function block(h) { return (await api(c, `/cosmos/base/tendermint/v1beta1/blocks/${h}`)).block; }
   const row = (b, byHex) => {
     const v = byHex.get(b64hex(b.header.proposer_address));
-    return `<tr><td class="m">${fmt(b.header.height)}</td><td>${v ? `<a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}${esc(v.moniker)}</a>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
+    return `<tr><td><a class="m" href="#/${c.id}/block/${b.header.height}">${fmt(b.header.height)}</a></td><td>${v ? `<a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}${esc(v.moniker)}</a>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
   };
 
   async function tick(first) {
@@ -173,9 +176,11 @@ function go() {
   window.scrollTo(0, 0);
   if (!health(route.chain).at) probe(route.chain);
   const r = route;
-  const ctx = { chain: r.chain, main: main(), current: () => route === r };
+  const ctx = { chain: r.chain, main: main(), current: () => route === r,
+    every: (ms, fn) => { const id = setInterval(() => { if (route !== r) return clearInterval(id); fn().catch(() => {}); }, ms); } };
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
-  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx) }[r.page] || viewSoon)();
+  if (r.sub === 'block') return viewBlock(ctx, r.arg);
+  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */
@@ -193,12 +198,13 @@ $('#search').onsubmit = async (e) => {
   const q = $('#q').value.trim(), c = route.chain;
   if (!q) return;
   if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
+  if (/^\d+$/.test(q)) { location.hash = `#/${c.id}/block/${q}`; $('#q').value = ''; return; }
   try {
     const { all } = await validators(c);
     const hit = all.find((v) => v.moniker.toLowerCase() === q.toLowerCase()) || all.find((v) => v.moniker.toLowerCase().includes(q.toLowerCase()));
     if (hit) { location.hash = `#/${c.id}/validator/${hit.op}`; $('#q').value = ''; return; }
   } catch {}
-  say(/^\d+$/.test(q) || /^[0-9A-Fa-f]{64}$/.test(q) || q.startsWith(c.prefix + '1') ? 'Block, transaction and account search arrive in the next update.' : 'No validator matches that name.');
+  say(/^[0-9A-Fa-f]{64}$/.test(q) || q.startsWith(c.prefix + '1') ? 'Transaction and account search arrive in the next update.' : 'No validator matches that name.');
 };
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); } });
 setInterval(() => document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = ago(el.dataset.t))), 1000);
