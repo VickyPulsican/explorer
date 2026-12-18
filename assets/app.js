@@ -71,7 +71,7 @@ async function viewOverview(ctx) {
   const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', b: 'M6 11V7a6 6 0 0 1 12 0v4M5 11h14v10H5z', v: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4' };
   main().innerHTML = `
     <section class="hero">
-      <div class="hero-l">${badge(c, 'xl')}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · ${esc(c.chainId)}</span><h1>${esc(c.name)}</h1>
+      <div class="hero-l">${badge(c, 'xl')}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'}</span><h1>${esc(c.name)}</h1>
         <p class="sub">Blocks, validators and governance, read live from public endpoints. Ours first, community ones as backup.</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span>
         <div class="nextblk" aria-hidden="true"><span id="nb"></span></div><span class="small muted" id="nbt">&nbsp;</span></div>
@@ -145,7 +145,7 @@ async function viewOverview(ctx) {
           if (v) {
             const x = v.validator, vp = amount(c, x.tokens), share = bonded ? (vp / bonded) * 100 : null;
             const ok = x.status === 'BOND_STATUS_BONDED' && !x.jailed;
-            $('#ourval').innerHTML = `<a class="card ourv" href="#/${c.id}/validator/${c.ourValoper}"><span class="av big">VP</span>
+            $('#ourval').innerHTML = `<a class="card ourv" href="#/${c.id}/validator/${c.ourValoper}"><span class="av big pic own" style="background-image:url(assets/avatar.png)" aria-hidden="true"></span>
               <span class="grow"><b>Vicky_Pulsican</b><small>${ok ? 'Bonded · signing' : esc(x.status.replace('BOND_STATUS_', '')) + (x.jailed ? ' · jailed' : '')} · ${short(vp)} ${c.symbol}${share ? ` · ${share.toFixed(2)}% voting power` : ''} · commission ${(parseFloat(x.commission.commission_rates.rate) * 100).toFixed(0)}%</small></span>
               <span class="chip ${ok ? '' : 'warn'}">${ok ? 'Active' : 'Check'}</span></a>`;
           }
@@ -240,6 +240,13 @@ $('#search').onsubmit = async (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); } });
 setInterval(() => document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = ago(el.dataset.t))), 1000);
 window.addEventListener('hashchange', go);
+// card spotlight: a soft light follows the pointer over cards
+document.addEventListener('pointermove', (e) => {
+  const el = e.target.closest?.('.card,.hero');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  el.style.setProperty('--mx', `${e.clientX - r.left}px`); el.style.setProperty('--my', `${e.clientY - r.top}px`);
+}, { passive: true });
 CHAINS.forEach((c) => probe(c));
 setInterval(() => probe(route.chain), 60000);
 go();

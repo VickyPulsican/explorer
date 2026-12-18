@@ -30,7 +30,7 @@ export function keybase(identity) {
   kb.set(identity, p);
   return p;
 }
-export const avatar = (moniker, identity, cls = '') => `<span class="av ${cls}" data-kb="${esc(identity || '')}" style="background:${moniker === 'Vicky_Pulsican' ? '#007a60' : avatarColor(moniker)}">${esc(initials(moniker))}</span>`;
+export const avatar = (moniker, identity, cls = '') => moniker === 'Vicky_Pulsican' ? `<span class="av pic own ${cls}" style="background-image:url(assets/avatar.png)" role="img" aria-label="Vicky_Pulsican"></span>` : `<span class="av ${cls}" data-kb="${esc(identity || '')}" style="background:${moniker === 'Vicky_Pulsican' ? '#007a60' : avatarColor(moniker)}">${esc(initials(moniker))}</span>`;
 export function fillAvatars(root = document) {
   root.querySelectorAll('.av[data-kb]:not([data-done])').forEach((el) => {
     el.dataset.done = '1';

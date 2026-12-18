@@ -2,7 +2,7 @@
 // To add a chain: copy a block, set its endpoints, denom and colour.
 export const CHAINS = [
   {
-    id: 'luxa', logo: 'https://vickypulsican.com/logos/luxa.png', name: 'LUXA Network', short: 'LX', chainId: 'luxa-1', network: 'mainnet',
+    id: 'luxa', logo: 'assets/logos/luxa.png', name: 'LUXA Network', short: 'LX', chainId: 'luxa-1', network: 'mainnet',
     color: '#1d8fd8', denom: 'uluxa', symbol: 'LUXA', decimals: 6, prefix: 'luxa',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: 'luxavaloper1y7jqye7t7v5s6aa2960s4xq4lqsy6glaseky77',
@@ -20,7 +20,7 @@ export const CHAINS = [
     ],
   },
   {
-    id: 'genesisl1', logo: 'https://vickypulsican.com/logos/genesisl1.png', name: 'GenesisL1', short: 'L1', chainId: 'genesis_29-2', network: 'mainnet',
+    id: 'genesisl1', logo: 'assets/logos/genesisl1.png', name: 'GenesisL1', short: 'L1', chainId: 'genesis_29-2', network: 'mainnet',
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: 'genesisvaloper1hvan9p4ghg6xz26ksgw9vkhghkvxfq0shh60n2',
@@ -38,7 +38,7 @@ export const CHAINS = [
     ],
   },
   {
-    id: 'mucoin', logo: 'https://vickypulsican.com/logos/mucoin.png', name: 'MuCoin', short: 'MU', chainId: 'mucoin-1', network: 'mainnet',
+    id: 'mucoin', logo: 'assets/logos/mucoin.png', name: 'MuCoin', short: 'MU', chainId: 'mucoin-1', network: 'mainnet',
     color: '#7c3aed', denom: 'umuc', symbol: 'MUC', decimals: 6, prefix: 'muc',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: 'mucvaloper1gjyc6xz6n5z26zdw0l60ynlt57uek7ak3d5pfm',
@@ -50,7 +50,7 @@ export const CHAINS = [
     ],
   },
   {
-    id: 'atlas', logo: 'https://vickypulsican.com/logos/atlas.png', name: 'Atlas DePIN', short: 'AT', chainId: 'itineraria-1', network: 'testnet',
+    id: 'atlas', logo: 'assets/logos/atlas.png', name: 'Atlas DePIN', short: 'AT', chainId: 'itineraria-1', network: 'testnet',
     color: '#0d9488', denom: 'uatl', symbol: 'ATL', decimals: 6, prefix: 'atl',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: 'atlvaloper1sk775y3ln377fpr07q33yulup0srvktnz4tcn5',
@@ -61,7 +61,7 @@ export const CHAINS = [
     ],
   },
   {
-    id: 'worrell', logo: 'https://vickypulsican.com/logos/worrell.png', name: 'Worrell', short: 'WO', chainId: 'worrell-testnet-2', network: 'testnet',
+    id: 'worrell', logo: 'assets/logos/worrell.png', name: 'Worrell', short: 'WO', chainId: 'worrell-testnet-2', network: 'testnet',
     color: '#c2410c', denom: 'uworrell', symbol: 'WORRELL', decimals: 6, prefix: 'worrell',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: '',
