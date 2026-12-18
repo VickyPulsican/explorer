@@ -20,7 +20,7 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .picker{position:relative;margin-bottom:10px}
 .chain-btn{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;text-align:left;cursor:pointer}
 .chain-badge{width:30px;height:30px;border-radius:8px;filter:brightness(.8);display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0}
-.chain-txt{display:flex;flex-direction:column;line-height:1.2;flex:1;min-width:0}.chain-txt b{font-size:14px;font-weight:600}.chain-txt small{font-size:12px;color:var(--dim)}
+.chain-txt{display:flex;flex-direction:column;line-height:1.2;flex:1;min-width:0}.chain-txt b{font-size:14px;font-weight:600}.chain-txt small{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chain-pop{position:absolute;left:0;right:0;top:calc(100% + 6px);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;z-index:20;box-shadow:0 14px 40px rgba(0,0,0,.35)}
 .chain-pop ul{list-style:none;margin:0;padding:0}
 .chain-pop a{display:flex;align-items:center;gap:10px;padding:8px;border-radius:9px;color:var(--text);min-height:44px}.chain-pop a:hover,.chain-pop a.on{background:var(--chip);text-decoration:none}

@@ -1,7 +1,7 @@
 import { CHAINS, chainById } from './chains.js';
 import { api, probe, health, onHealth } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
-import { validators, params } from './data.js';
+import { validators, params, latestBlock, block as getBlock } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
 import { viewBlocks, viewBlock } from './blocks.js';
 import { viewTxs, viewTx } from './tx.js';
@@ -51,7 +51,7 @@ function renderPill() {
   pill.href = `#/${route.chain.id}/endpoints`;
   if (!h.at) { pill.innerHTML = '<span class="dot wait"></span>Connecting…'; return; }
   pill.innerHTML = b
-    ? `<span class="dot live"></span>${esc(new URL(b.api).host)} <span class="muted">· ${b.ms} ms</span>`
+    ? `<span class="dot live"></span>${esc(new URL(route.chain.blocksVia === 'rpc' ? b.rpc : b.api).host)} <span class="muted">· ${b.ms} ms</span>`
     : '<span class="dot bad"></span>No endpoint reachable';
 }
 onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpoints' && c === route.chain) viewEndpoints(); });
@@ -75,7 +75,7 @@ async function viewOverview() {
   let lastH = 0;
   const vals = validators(c).catch(() => ({ byHex: new Map(), active: [] }));
 
-  async function block(h) { return (await api(c, `/cosmos/base/tendermint/v1beta1/blocks/${h}`)).block; }
+  const block = (h) => getBlock(c, h);
   const row = (b, byHex) => {
     const v = byHex.get(b64hex(b.header.proposer_address));
     return `<tr><td><a class="m" href="#/${c.id}/block/${b.header.height}">${fmt(b.header.height)}</a></td><td>${v ? `<a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}${esc(v.moniker)}</a>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
@@ -84,7 +84,7 @@ async function viewOverview() {
   async function tick(first) {
     if (route.page !== 'overview' || route.chain !== c) return;
     try {
-      const latest = (await api(c, '/cosmos/base/tendermint/v1beta1/blocks/latest')).block;
+      const latest = await latestBlock(c);
       const h = +latest.header.height;
       const { byHex, active } = await vals;
       if (first) {
@@ -152,12 +152,12 @@ function viewEndpoints() {
   const c = route.chain, h = health(c);
   const rows = (h.list.length ? h.list : c.endpoints).map((e) => `<tr>
     <td><b>${esc(e.name)}</b>${e.ours ? ' <span class="chip">ours</span>' : ''}${h.best === e ? ' <span class="chip blue">in use</span>' : ''}</td>
-    <td class="m muted">${esc(new URL(e.api).host)}</td>
+    <td class="m muted">${esc(new URL(c.blocksVia === 'rpc' ? e.rpc : e.api).host + new URL(c.blocksVia === 'rpc' ? e.rpc : e.api).pathname.replace(/\/$/, ''))}</td>
     <td>${e.ok === undefined ? '<span class="muted">checking…</span>' : e.ok ? (e.synced ? '<span class="ok">● in sync</span>' : '<span class="warn">● behind</span>') : `<span class="bad" title="${esc(e.error || '')}">● down</span><br><small class="muted">${esc(e.error || '')}</small>`}</td>
     <td class="r m">${e.height ? fmt(e.height) : '—'}</td><td class="r">${e.lag ?? '—'}</td><td class="r">${e.ms ? e.ms + ' ms' : '—'}</td></tr>`).join('');
   main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">Every ${esc(c.name)} endpoint this explorer can use. It picks ours when it is in sync, otherwise the fastest one that is.</p></div>
     <button type="button" class="btn" id="reprobe">Check again</button></div>
-    ${card(`<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:26%">Endpoint</th><th scope="col" style="width:28%">REST API</th><th scope="col" style="width:14%">Status</th><th scope="col" style="width:12%" class="r">Height</th><th scope="col" style="width:8%" class="r">Lag</th><th scope="col" style="width:12%" class="r">Latency</th></tr></thead><tbody>${rows}</tbody></table></div>`)}
+    ${card(`<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:26%">Endpoint</th><th scope="col" style="width:28%">${c.blocksVia === 'rpc' ? 'RPC' : 'REST API'}</th><th scope="col" style="width:14%">Status</th><th scope="col" style="width:12%" class="r">Height</th><th scope="col" style="width:8%" class="r">Lag</th><th scope="col" style="width:12%" class="r">Latency</th></tr></thead><tbody>${rows}</tbody></table></div>`)}
     <p class="sub">${h.at ? 'Checked ' + ago(h.at) + ' · re-checked every minute.' : 'Checking…'}</p>`;
   $('#reprobe').onclick = () => probe(c);
 }

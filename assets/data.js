@@ -1,4 +1,4 @@
-import { api } from './net.js';
+import { api, rpc } from './net.js';
 import { swap, encode, hexToBytes } from './bech32.js';
 import { amount } from './util.js';
 
@@ -58,8 +58,27 @@ export const validators = (c) => memo(c.id + ':vals', 120000, async () => {
   return { active, inactive, all: list, total, byHex, window };
 });
 
-export const latestBlock = (c) => api(c, '/cosmos/base/tendermint/v1beta1/blocks/latest').then((j) => j.block);
-export const block = (c, h) => memo(c.id + ':b' + h, 3600000, () => api(c, `/cosmos/base/tendermint/v1beta1/blocks/${h}`).then((j) => j.block));
+// Blocks in the REST shape ({ block_id, block }); chains with blocksVia 'rpc' read CometBFT RPC and are converted.
+const hexB64 = (h) => h ? btoa(String.fromCharCode(...(h.match(/../g) || []).map((x) => parseInt(x, 16)))) : '';
+const FLAGS = { 1: 'BLOCK_ID_FLAG_ABSENT', 2: 'BLOCK_ID_FLAG_COMMIT', 3: 'BLOCK_ID_FLAG_NIL' };
+function fromRpc(r) {
+  const b = r.block;
+  return {
+    block_id: { hash: hexB64(r.block_id?.hash) },
+    block: {
+      header: { ...b.header, proposer_address: hexB64(b.header.proposer_address), app_hash: hexB64(b.header.app_hash) },
+      data: { txs: b.data?.txs || [] },
+      last_commit: { signatures: (b.last_commit?.signatures || []).map((x) => ({ block_id_flag: FLAGS[x.block_id_flag] || x.block_id_flag, validator_address: hexB64(x.validator_address) })) },
+    },
+  };
+}
+export function blockFull(c, h) {
+  if (c.blocksVia === 'rpc') return rpc(c, h ? `/block?height=${h}` : '/block').then(fromRpc);
+  return api(c, `/cosmos/base/tendermint/v1beta1/blocks/${h || 'latest'}`).then((j) => ({ block_id: j.block_id, block: j.block || j.sdk_block }));
+}
+export const latestBlock = (c) => blockFull(c).then((j) => j.block);
+export const block = (c, h) => memo(c.id + ':b' + h, 3600000, () => blockFull(c, h).then((j) => j.block));
+export const blockWithId = (c, h) => memo(c.id + ':bf' + h, 3600000, () => blockFull(c, h));
 
 export async function blockTime(c) {
   return memo(c.id + ':bt', 300000, async () => {

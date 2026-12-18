@@ -38,9 +38,12 @@ export function probe(chain) {
     let done = 0, settled = false;
     const finish = () => { if (!settled) { settled = true; resolve(state.get(chain.id)); } };
     setTimeout(() => { if (list.some((e) => e.ok)) finish(); }, 1200);
+    const viaRpc = chain.blocksVia === 'rpc';
     list.forEach((e) => {
-      timed(e.api + '/cosmos/base/tendermint/v1beta1/blocks/latest')
-        .then(({ j, ms }) => Object.assign(e, { ok: true, ms, height: +(j.block || j.sdk_block).header.height, error: null }))
+      const url = viaRpc ? e.rpc + '/status' : e.api + '/cosmos/base/tendermint/v1beta1/blocks/latest';
+      const height = (j) => viaRpc ? +(j.result || j).sync_info.latest_block_height : +(j.block || j.sdk_block).header.height;
+      timed(url)
+        .then(({ j, ms }) => Object.assign(e, { ok: true, ms, height: height(j), error: null }))
         .catch((err) => Object.assign(e, { ok: false, ms: null, height: 0, error: err.message }))
         .finally(() => {
           done++;
@@ -57,17 +60,20 @@ export function probe(chain) {
 
 export const health = (chain) => state.get(chain.id) || { list: [], best: null, at: 0 };
 
-// GET a REST path, best endpoint first, then the other healthy ones.
-export async function api(chain, path) {
+// GET a REST (kind 'api') or CometBFT RPC (kind 'rpc') path, best endpoint first, then the other healthy ones.
+async function get(chain, kind, path) {
   let h = health(chain);
   if (!h.best) h = await probe(chain);
   else if (Date.now() - h.at > 60000) probe(chain);
-  const order = [h.best, ...h.list.filter((e) => e.synced && e !== h.best), ...h.list.filter((e) => e.ok && !e.synced)].filter(Boolean);
+  const order = [...new Set([h.best, ...h.list.filter((e) => e.synced), ...h.list.filter((e) => e.ok && !e.synced)])].filter((e) => e && e[kind]);
   if (!order.length) throw new Error('no endpoint reachable');
   let last;
   for (const e of order) {
-    try { return (await timed(e.api + path, 8000)).j; }
+    try { return (await timed(e[kind] + path, 8000)).j; }
     catch (err) { last = err; if (err.message === 'timeout' || /CORS|offline/.test(err.message)) { e.ok = false; e.synced = false; rank(chain, h.list); } }
   }
   throw last;
 }
+
+export const api = (chain, path) => get(chain, 'api', path);
+export const rpc = (chain, path) => get(chain, 'rpc', path).then((j) => j.result || j);

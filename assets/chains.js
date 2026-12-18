@@ -21,11 +21,16 @@ export const CHAINS = [
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: '',
+    // GenesisL1's REST block endpoints do not answer reliably, so blocks and heights come from CometBFT RPC
+    blocksVia: 'rpc',
     endpoints: [
       { name: 'GL1Infra #1', ours: true, rpc: 'https://rpc.gl1infra.online', api: 'https://api.gl1infra.online' },
       { name: 'GL1Infra #2', ours: true, rpc: 'https://rpc.vicky.gl1infra.online', api: 'https://api.vicky.gl1infra.online' },
-      { name: 'GenesisL1 official', rpc: 'https://26657.genesisl1.org', api: 'https://api.genesisl1.org' },
-      { name: 'GenesisL1 official #2', rpc: 'https://26657.genesisl1.org', api: 'https://1317.genesisl1.org' },
+      { name: 'GenesisL1 official', rpc: 'https://26657.genesisl1.org', api: 'https://1317.genesisl1.org' },
+      { name: 'UTSA', rpc: 'https://genesisl1.rpc.utsa.tech', api: 'https://genesisl1.api.utsa.tech' },
+      { name: 'LCserve', rpc: 'https://rpc.lcserve.net', api: 'https://lcd.lcserve.net' },
+      { name: 'cosmos.directory', rpc: 'https://rpc.cosmos.directory/genesisl1', api: 'https://rest.cosmos.directory/genesisl1' },
+      { name: 'LiveRaven archive', rpc: 'https://gl1x-archive.rpc.liveraven.net', api: '' },
     ],
   },
 ];

@@ -1,8 +1,7 @@
-import { api } from './net.js';
-import { validators, latestBlock } from './data.js';
+import { validators, latestBlock, blockWithId } from './data.js';
 import { $, esc, fmt, ago, b64hex, card, kv, errBox, avatar, fillAvatars } from './util.js';
 
-const full = (c, h) => api(c, `/cosmos/base/tendermint/v1beta1/blocks/${h}`);
+const full = (c, h) => blockWithId(c, h);
 export async function txHash(b64) {
   const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
