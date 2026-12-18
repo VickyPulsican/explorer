@@ -1,4 +1,4 @@
-// Chain list. Our endpoints first; community / official ones are fallbacks.
+// Chain list. Our endpoints first; official and community ones (from the cosmos chain-registry) are fallbacks.
 // To add a chain: copy a block, set its endpoints, denom and colour.
 export const CHAINS = [
   {
@@ -9,6 +9,10 @@ export const CHAINS = [
     endpoints: [
       { name: 'Vicky_Pulsican', ours: true, rpc: 'https://luxa-rpc.vickypulsican.com', api: 'https://luxa-api.vickypulsican.com' },
       { name: 'LUXA official', rpc: 'https://rpc.luxaecosystem.xyz', api: 'https://api.luxaecosystem.xyz' },
+      { name: 'ValidatorSG', rpc: 'https://luxa-rpc.validatorsg.com', api: 'https://luxa-api.validatorsg.com' },
+      { name: 'OneNov', rpc: 'https://luxa-rpc.onenov.xyz', api: 'https://luxa-api.onenov.xyz' },
+      { name: 'NodeSafe', rpc: 'https://rpc.nodesafe-app.xyz/luxa', api: 'https://api.nodesafe-app.xyz/luxa' },
+      { name: 'ANODE.TEAM', rpc: 'https://luxa.rpc.m.anode.team', api: 'https://luxa.api.m.anode.team' },
     ],
   },
   {
@@ -19,6 +23,8 @@ export const CHAINS = [
     endpoints: [
       { name: 'GL1Infra #1', ours: true, rpc: 'https://rpc.gl1infra.online', api: 'https://api.gl1infra.online' },
       { name: 'GL1Infra #2', ours: true, rpc: 'https://rpc.vicky.gl1infra.online', api: 'https://api.vicky.gl1infra.online' },
+      { name: 'GenesisL1 official', rpc: 'https://26657.genesisl1.org', api: 'https://api.genesisl1.org' },
+      { name: 'GenesisL1 official #2', rpc: 'https://26657.genesisl1.org', api: 'https://1317.genesisl1.org' },
     ],
   },
 ];

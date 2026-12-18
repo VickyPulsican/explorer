@@ -1,14 +1,8 @@
 import { CHAINS, chainById } from './chains.js';
 import { api, probe, health, onHealth } from './net.js';
-
-const $ = (s, r = document) => r.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (n, d = 0) => Number(n).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
-const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - new Date(t)) / 1000)); return s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
-const b64hex = (b) => [...atob(b)].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
-const amount = (c, raw) => Number(BigInt(raw || 0) / 10n ** BigInt(Math.max(0, c.decimals - 2))) / 100;
-const initials = (n) => { const w = n.split(/[\s_\-.]+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[1][0] : n.slice(0, 2)).toUpperCase(); };
-const short = (n) => n >= 1e9 ? fmt(n / 1e9, 2) + 'B' : n >= 1e6 ? fmt(n / 1e6, 2) + 'M' : n >= 1e3 ? fmt(n / 1e3, 1) + 'K' : fmt(n, 2);
+import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
+import { validators, params } from './data.js';
+import { viewValidators, viewValidator } from './validators.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -19,15 +13,14 @@ const PAGES = [
   ['upgrades', 'Upgrade board', 'M12 19V5M5 12l7-7 7 7'],
   ['endpoints', 'Endpoints', 'M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v.01'],
 ];
-const icon = (d, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
 let route = { chain: CHAINS[0], page: 'overview' };
 let timer = null;
-const valCache = new Map(); // chainId -> { map: hex -> moniker, list, at }
 
 function parse() {
-  const [, c, p] = (location.hash || '').split('/');
+  const [, c, p, arg] = (location.hash || '').split('/');
   const chain = chainById(c) || CHAINS[0];
+  if (p === 'validator' && arg) return { chain, page: 'validators', sub: 'validator', arg: decodeURIComponent(arg) };
   const page = PAGES.some(([k]) => k === p) ? p : 'overview';
   return { chain, page };
 }
@@ -43,7 +36,7 @@ function renderShell() {
   $('#guide-link').href = c.guide;
   const del = $('#delegate-link');
   del.hidden = !c.ourValoper;
-  del.href = `#/${c.id}/validators`;
+  del.href = c.ourValoper ? `#/${c.id}/validator/${c.ourValoper}` : `#/${c.id}/validators`;
   document.title = `${PAGES.find(([k]) => k === route.page)[1]} · ${c.name} · Vicky_Pulsican Explorer`;
   renderPill();
 }
@@ -59,29 +52,8 @@ function renderPill() {
 }
 onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpoints' && c === route.chain) viewEndpoints(); });
 
-/* ---------- data helpers ---------- */
-async function consHex(pubB64) {
-  const bytes = Uint8Array.from(atob(pubB64), (ch) => ch.charCodeAt(0));
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return [...h.slice(0, 20)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
-}
-async function validators(c) {
-  const v = valCache.get(c.id);
-  if (v && Date.now() - v.at < 300000) return v;
-  const j = await api(c, '/cosmos/staking/v1beta1/validators?status=BOND_STATUS_BONDED&pagination.limit=500');
-  const map = new Map();
-  await Promise.all(j.validators.map(async (x) => { try { map.set(await consHex(x.consensus_pubkey.key), x.description.moniker); } catch {} }));
-  const out = { list: j.validators, map, at: Date.now() };
-  valCache.set(c.id, out);
-  return out;
-}
-
 /* ---------- views ---------- */
 const main = () => $('#view');
-const card = (inner, cls = '') => `<section class="card ${cls}">${inner}</section>`;
-const stat = (label, value, note, extra = '') => `<div class="card stat"><span class="lbl">${label}</span><span class="val">${value}</span><span class="note">${note}</span>${extra}</div>`;
-const bar = (pct, color = 'var(--accent)') => `<div class="bar"><span style="width:${Math.min(100, pct)}%;background:${color}"></span></div>`;
-const errBox = (e) => card(`<div class="pad err">Could not load data from any endpoint (${esc(e.message || e)}). Retrying…</div>`);
 
 async function viewOverview() {
   const c = route.chain;
@@ -97,12 +69,12 @@ async function viewOverview() {
     </div>`;
   let blocks = [];
   let lastH = 0;
-  const vals = validators(c).catch(() => ({ map: new Map(), list: [] }));
+  const vals = validators(c).catch(() => ({ byHex: new Map(), active: [] }));
 
   async function block(h) { return (await api(c, `/cosmos/base/tendermint/v1beta1/blocks/${h}`)).block; }
-  const row = (b, map) => {
-    const prop = map.get(b64hex(b.header.proposer_address));
-    return `<tr><td class="m">${fmt(b.header.height)}</td><td>${prop ? `<span class="who"><span class="av" style="background:${prop === 'Vicky_Pulsican' ? '#007a60' : 'var(--chip)'}">${esc(initials(prop))}</span>${esc(prop)}</span>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
+  const row = (b, byHex) => {
+    const v = byHex.get(b64hex(b.header.proposer_address));
+    return `<tr><td class="m">${fmt(b.header.height)}</td><td>${v ? `<a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}${esc(v.moniker)}</a>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
   };
 
   async function tick(first) {
@@ -110,7 +82,7 @@ async function viewOverview() {
     try {
       const latest = (await api(c, '/cosmos/base/tendermint/v1beta1/blocks/latest')).block;
       const h = +latest.header.height;
-      const { map, list } = await vals;
+      const { byHex, active } = await vals;
       if (first) {
         const prev = await Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => block(h - i).catch(() => null)));
         blocks = [latest, ...prev.filter(Boolean)];
@@ -131,11 +103,10 @@ async function viewOverview() {
           stat('Block height', `<span id="hgt">${fmt(h)}</span>`, bt ? `+1 every ~${bt.toFixed(1)} s` : '&nbsp;'),
           stat('Avg block time', bt ? bt.toFixed(2) + ' s' : '—', 'last 100 blocks'),
           stat('Bonded ratio', ratio ? ratio.toFixed(1) + '%' : '—', bonded ? `${short(bonded)} ${c.symbol} staked` : '&nbsp;', ratio ? bar(ratio) : ''),
-          stat('Active validators', fmt(list.length), maxv ? `of ${maxv} slots` : 'bonded'),
+          stat('Active validators', fmt(active.length), maxv ? `of ${maxv} slots` : 'bonded'),
         ].join('');
         const sp = slashing?.params;
         const unb = staking?.params?.unbonding_time ? Math.round(parseInt(staking.params.unbonding_time) / 86400) + ' days' : '—';
-        const kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
         $('#params').innerHTML = [
           kv('Inflation', inflation ? (parseFloat(inflation.inflation) * 100).toFixed(2) + '%' : '—'),
           kv('Total supply', total ? `${short(total)} ${c.symbol}` : '—'),
@@ -151,7 +122,7 @@ async function viewOverview() {
           if (v) {
             const x = v.validator, vp = amount(c, x.tokens), share = bonded ? (vp / bonded) * 100 : null;
             const ok = x.status === 'BOND_STATUS_BONDED' && !x.jailed;
-            $('#ourval').innerHTML = `<a class="card ourv" href="#/${c.id}/validators"><span class="av big">VP</span>
+            $('#ourval').innerHTML = `<a class="card ourv" href="#/${c.id}/validator/${c.ourValoper}"><span class="av big">VP</span>
               <span class="grow"><b>Vicky_Pulsican</b><small>${ok ? 'Bonded · signing' : esc(x.status.replace('BOND_STATUS_', '')) + (x.jailed ? ' · jailed' : '')} · ${short(vp)} ${c.symbol}${share ? ` · ${share.toFixed(2)}% voting power` : ''} · commission ${(parseFloat(x.commission.commission_rates.rate) * 100).toFixed(0)}%</small></span>
               <span class="chip ${ok ? '' : 'warn'}">${ok ? 'Active' : 'Check'}</span></a>`;
           }
@@ -163,7 +134,8 @@ async function viewOverview() {
         const el = $('#hgt'); if (el) el.textContent = fmt(h);
       }
       lastH = h;
-      $('#blocks').innerHTML = blocks.map((b) => row(b, map)).join('');
+      $('#blocks').innerHTML = blocks.map((b) => row(b, byHex)).join('');
+      fillAvatars($('#blocks'));
     } catch (e) {
       if (first) main().insertAdjacentHTML('beforeend', errBox(e));
     }
@@ -200,7 +172,10 @@ function go() {
   main().focus({ preventScroll: true });
   window.scrollTo(0, 0);
   if (!health(route.chain).at) probe(route.chain);
-  ({ overview: viewOverview, endpoints: viewEndpoints }[route.page] || viewSoon)();
+  const r = route;
+  const ctx = { chain: r.chain, main: main(), current: () => route === r };
+  if (r.sub === 'validator') return viewValidator(ctx, r.arg);
+  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */
@@ -212,10 +187,18 @@ $('#theme-btn').onclick = () => {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('vp-theme', t); } catch {}
 };
-$('#search').onsubmit = (e) => {
+const say = (t) => { $('#search-msg').textContent = t; setTimeout(() => ($('#search-msg').textContent = ''), 4000); };
+$('#search').onsubmit = async (e) => {
   e.preventDefault();
-  $('#search-msg').textContent = 'Search arrives with the block and transaction pages in the next update.';
-  setTimeout(() => ($('#search-msg').textContent = ''), 4000);
+  const q = $('#q').value.trim(), c = route.chain;
+  if (!q) return;
+  if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
+  try {
+    const { all } = await validators(c);
+    const hit = all.find((v) => v.moniker.toLowerCase() === q.toLowerCase()) || all.find((v) => v.moniker.toLowerCase().includes(q.toLowerCase()));
+    if (hit) { location.hash = `#/${c.id}/validator/${hit.op}`; $('#q').value = ''; return; }
+  } catch {}
+  say(/^\d+$/.test(q) || /^[0-9A-Fa-f]{64}$/.test(q) || q.startsWith(c.prefix + '1') ? 'Block, transaction and account search arrive in the next update.' : 'No validator matches that name.');
 };
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); } });
 setInterval(() => document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = ago(el.dataset.t))), 1000);

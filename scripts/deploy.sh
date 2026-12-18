@@ -20,7 +20,7 @@ find "$WEB_DIR" -type d -exec chmod 755 {} + ; find "$WEB_DIR" -type f -exec chm
 # cache-busting: browsers load the new CSS/JS after every publish
 v=${new:0:7}
 sed -i -E "s#(assets/app\.(css|js))(\?v=[^\"]*)?\"#\1?v=$v\"#g" "$WEB_DIR/index.html"
-sed -i -E "s#from '\./(chains|net)\.js(\?v=[^']*)?'#from './\1.js?v=$v'#g" "$WEB_DIR/assets/app.js"
+sed -i -E "s#from '\./([a-z0-9-]+)\.js(\?v=[^']*)?'#from './\1.js?v=$v'#g" "$WEB_DIR"/assets/*.js
 echo "$(date -u +%FT%TZ) published $old -> $new" >> "$LOG"
 
 # keep the installed copy of this script current
