@@ -18,7 +18,8 @@ Multi-chain explorer at **[explorer.vickypulsican.com](https://explorer.vickypul
 | 2 | Account page (balances, delegations, rewards, recent txs), governance (live tally, countdown, our vote), proposal page | **live** |
 | 3 | Choose the endpoint by hand (Use this / Back to Auto) | **live** |
 | 4 | Upgrade board (countdown, PKT/UTC, checksum steps, history), Delegate with Keplr | **live** |
-| 5 | More Cosmos chains (MuCoin, Atlas DePIN, Worrell) | next |
+| 5 | More Cosmos chains: MuCoin (mainnet), Atlas DePIN and Worrell (testnets) | **live** |
+| 6 | Launch: website menu, posts, chain-registry | next |
 | 4 | Upgrade board, validator health, Keplr delegate | planned |
 
 ## Run locally

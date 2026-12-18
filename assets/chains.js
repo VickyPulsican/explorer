@@ -23,7 +23,7 @@ export const CHAINS = [
     id: 'genesisl1', name: 'GenesisL1', short: 'L1', chainId: 'genesis_29-2', network: 'mainnet',
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
     guide: 'https://vickypulsican.com/guide.html',
-    ourValoper: '',
+    ourValoper: 'genesisvaloper1hvan9p4ghg6xz26ksgw9vkhghkvxfq0shh60n2',
     binary: 'genesisd', home: '$HOME/.genesisd', service: 'genesisd',
     // GenesisL1's REST block endpoints do not answer reliably, so blocks and heights come from CometBFT RPC
     blocksVia: 'rpc',
@@ -35,6 +35,40 @@ export const CHAINS = [
       { name: 'LCserve', rpc: 'https://rpc.lcserve.net', api: 'https://lcd.lcserve.net' },
       { name: 'cosmos.directory', rpc: 'https://rpc.cosmos.directory/genesisl1', api: 'https://rest.cosmos.directory/genesisl1' },
       { name: 'LiveRaven archive', rpc: 'https://gl1x-archive.rpc.liveraven.net', api: '' },
+    ],
+  },
+  {
+    id: 'mucoin', name: 'MuCoin', short: 'MU', chainId: 'mucoin-1', network: 'mainnet',
+    color: '#7c3aed', denom: 'umuc', symbol: 'MUC', decimals: 6, prefix: 'muc',
+    guide: 'https://vickypulsican.com/guide.html',
+    ourValoper: 'mucvaloper1gjyc6xz6n5z26zdw0l60ynlt57uek7ak3d5pfm',
+    binary: 'mucoind', home: '$HOME/.mucoin', service: 'mucoind',
+    endpoints: [
+      { name: 'MuCoin official', rpc: 'https://rpc.mucoin.org', api: 'https://rest.mucoin.org' },
+      { name: 'ANODE.TEAM', rpc: 'https://mucoin.rpc.m.anode.team', api: 'https://mucoin.api.m.anode.team' },
+      { name: 'Vinjan', rpc: 'https://rpc-mucoin.vinjan-inc.com', api: 'https://api-mucoin.vinjan-inc.com' },
+    ],
+  },
+  {
+    id: 'atlas', name: 'Atlas DePIN', short: 'AT', chainId: 'itineraria-1', network: 'testnet',
+    color: '#0d9488', denom: 'uatl', symbol: 'ATL', decimals: 6, prefix: 'atl',
+    guide: 'https://vickypulsican.com/guide.html',
+    ourValoper: 'atlvaloper1sk775y3ln377fpr07q33yulup0srvktnz4tcn5',
+    binary: 'atlasd', home: '$HOME/.atlas', service: 'atlasd',
+    endpoints: [
+      { name: 'Indonode', rpc: 'https://rpc.atlas-t.indonode.net', api: 'https://api.atlas-t.indonode.net' },
+      { name: 'ANODE.TEAM', rpc: 'https://atlas.rpc.t.anode.team', api: 'https://atlas.api.t.anode.team' },
+    ],
+  },
+  {
+    id: 'worrell', name: 'Worrell', short: 'WO', chainId: 'worrell-testnet-2', network: 'testnet',
+    color: '#c2410c', denom: 'uworrell', symbol: 'WORRELL', decimals: 6, prefix: 'worrell',
+    guide: 'https://vickypulsican.com/guide.html',
+    ourValoper: '',
+    binary: 'worrelld', home: '$HOME/.worrell', service: 'worrelld',
+    endpoints: [
+      { name: 'crptcpchk', rpc: 'https://worrell-rpc-t2.crptcpchk.com', api: 'https://worrell-api-t2.crptcpchk.com' },
+      { name: 'ANODE.TEAM', rpc: 'https://worrell-2.rpc.t.anode.team', api: 'https://worrell-2.api.t.anode.team' },
     ],
   },
 ];

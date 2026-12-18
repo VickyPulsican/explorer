@@ -148,3 +148,4 @@ h3{margin:0 0 10px;font-size:15px}
 .inp{min-height:46px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit;font-size:16px}
 #dwal{font-size:13px;overflow-wrap:anywhere}
 .col>.chip,.col.tight>.chip{align-self:flex-start}
+.chain-pop li.cap{display:block;padding:8px 10px 4px}.chain-pop{max-height:70vh;overflow:auto}

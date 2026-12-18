@@ -40,7 +40,8 @@ function renderShell() {
   document.documentElement.style.setProperty('--chain', c.color);
   $('#chain-btn').innerHTML = `<span class="chain-badge" style="background:${c.color}">${c.short}</span>
     <span class="chain-txt"><b>${esc(c.name)}</b><small>${esc(c.chainId)} · ${c.network}</small></span>${icon('m7 10 5 5 5-5', 16)}`;
-  $('#chain-list').innerHTML = CHAINS.map((x) => `<li><a href="#/${x.id}/${route.page}" class="${x === c ? 'on' : ''}"><span class="chain-badge" style="background:${x.color}">${x.short}</span><span class="chain-txt"><b>${esc(x.name)}</b><small>${esc(x.chainId)}</small></span></a></li>`).join('');
+  const item = (x) => `<li><a href="#/${x.id}/${route.page}" class="${x === c ? 'on' : ''}"><span class="chain-badge" style="background:${x.color}">${x.short}</span><span class="chain-txt"><b>${esc(x.name)}</b><small>${esc(x.chainId)}</small></span></a></li>`;
+  $('#chain-list').innerHTML = ['mainnet', 'testnet'].map((n) => { const xs = CHAINS.filter((x) => x.network === n); return xs.length ? `<li class="cap">${n === 'mainnet' ? 'Mainnets' : 'Testnets'}</li>${xs.map(item).join('')}` : ''; }).join('');
   $('#nav').innerHTML = PAGES.map(([k, l, d]) => `<a href="#/${c.id}/${k}" class="${k === route.page ? 'on' : ''}" ${k === route.page ? 'aria-current="page"' : ''}>${icon(d)}${l}</a>`).join('');
   $('#guide-link').href = c.guide;
   const del = $('#delegate-link');
