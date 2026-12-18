@@ -8,6 +8,7 @@ import { viewTxs, viewTx } from './tx.js';
 import { viewAccount } from './account.js';
 import { viewGov, viewProposal } from './gov.js';
 import { viewUpgrades } from './upgrades.js';
+import { viewHome } from './home.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -24,6 +25,7 @@ let route = { chain: CHAINS[0], page: 'overview' };
 function parse() {
   const [, c, p, arg] = (location.hash || '').split('/');
   const chain = chainById(c) || CHAINS[0];
+  if (!chainById(c)) return { chain, page: 'home' };
   if (p === 'validator' && arg) return { chain, page: 'validators', sub: 'validator', arg: decodeURIComponent(arg) };
   if (p === 'block' && arg) return { chain, page: 'blocks', sub: 'block', arg };
   if (p === 'tx' && arg) return { chain, page: 'txs', sub: 'tx', arg };
@@ -48,7 +50,8 @@ function renderShell() {
   const del = $('#delegate-link');
   del.hidden = !c.ourValoper;
   del.href = c.ourValoper ? `#/${c.id}/validator/${c.ourValoper}` : `#/${c.id}/validators`;
-  document.title = `${PAGES.find(([k]) => k === route.page)[1]} · ${c.name} · Vicky_Pulsican Explorer`;
+  document.body.classList.toggle('is-home', route.page === 'home');
+  if (route.page !== 'home') document.title = `${PAGES.find(([k]) => k === route.page)[1]} · ${c.name} · Vicky_Pulsican Explorer`;
   renderPill();
 }
 
@@ -204,6 +207,7 @@ function go() {
   const r = route;
   const ctx = { chain: r.chain, main: main(), current: () => route === r,
     every: (ms, fn) => { const id = setInterval(() => { if (route !== r) return clearInterval(id); fn().catch(() => {}); }, ms); } };
+  if (r.page === 'home') return viewHome(ctx);
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
   if (r.sub === 'block') return viewBlock(ctx, r.arg);
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
