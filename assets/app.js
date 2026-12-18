@@ -34,12 +34,14 @@ function parse() {
 }
 
 /* ---------- shell ---------- */
+// chain logo from the website; the coloured letters stay underneath if the picture cannot load
+const badge = (x, cls = '') => `<span class="chain-badge ${cls}" style="background:${x.color}">${x.short}${x.logo ? `<img src="${x.logo}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
 function renderShell() {
   const c = route.chain;
   document.documentElement.style.setProperty('--chain', c.color);
-  $('#chain-btn').innerHTML = `<span class="chain-badge" style="background:${c.color}">${c.short}</span>
+  $('#chain-btn').innerHTML = `${badge(c)}
     <span class="chain-txt"><b>${esc(c.name)}</b><small>${esc(c.chainId)} · ${c.network}</small></span>${icon('m7 10 5 5 5-5', 16)}`;
-  const item = (x) => `<li><a href="#/${x.id}/${route.page}" class="${x === c ? 'on' : ''}"><span class="chain-badge" style="background:${x.color}">${x.short}</span><span class="chain-txt"><b>${esc(x.name)}</b><small>${esc(x.chainId)}</small></span></a></li>`;
+  const item = (x) => `<li><a href="#/${x.id}/${route.page}" class="${x === c ? 'on' : ''}">${badge(x)}<span class="chain-txt"><b>${esc(x.name)}</b><small>${esc(x.chainId)}</small></span></a></li>`;
   $('#chain-list').innerHTML = ['mainnet', 'testnet'].map((n) => { const xs = CHAINS.filter((x) => x.network === n); return xs.length ? `<li class="cap">${n === 'mainnet' ? 'Mainnets' : 'Testnets'}</li>${xs.map(item).join('')}` : ''; }).join('');
   $('#nav').innerHTML = PAGES.map(([k, l, d]) => `<a href="#/${c.id}/${k}" class="${k === route.page ? 'on' : ''}" ${k === route.page ? 'aria-current="page"' : ''}>${icon(d)}${l}</a>`).join('');
   $('#guide-link').href = c.guide;
@@ -67,7 +69,7 @@ const main = () => $('#view');
 async function viewOverview(ctx) {
   const c = route.chain;
   main().innerHTML = `
-    <div class="head"><div><h1>${esc(c.name)} <span class="tag">${esc(c.chainId)}</span></h1>
+    <div class="head"><div><h1 class="row">${badge(c, 'lg')}${esc(c.name)} <span class="tag">${esc(c.chainId)}</span></h1>
     <p class="sub">Data read live from public RPC/API endpoints, ours first.</p></div>
     <span class="livebadge"><span class="dot live"></span>Live · updates every block</span></div>
     <div class="grid4" id="stats">${['Block height', 'Avg block time', 'Bonded ratio', 'Active validators'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>

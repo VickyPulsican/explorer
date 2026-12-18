@@ -149,3 +149,8 @@ h3{margin:0 0 10px;font-size:15px}
 #dwal{font-size:13px;overflow-wrap:anywhere}
 .col>.chip,.col.tight>.chip{align-self:flex-start}
 .chain-pop li.cap{display:block;padding:8px 10px 4px}.chain-pop{max-height:70vh;overflow:auto}
+.chain-badge{position:relative;overflow:hidden}
+.chain-badge img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--card)}
+.chain-badge.lg{width:40px;height:40px;border-radius:11px;font-size:15px;filter:none}
+.chain-pop .chain-badge,.chain-btn .chain-badge{filter:none}
+h1.row{gap:12px}
