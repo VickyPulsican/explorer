@@ -1,5 +1,5 @@
 import { CHAINS, chainById } from './chains.js';
-import { api, probe, health, onHealth } from './net.js';
+import { api, probe, health, onHealth, pin, pinned } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
 import { validators, params, latestBlock, block as getBlock } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
@@ -55,7 +55,7 @@ function renderPill() {
   pill.href = `#/${route.chain.id}/endpoints`;
   if (!h.at) { pill.innerHTML = '<span class="dot wait"></span>Connecting…'; return; }
   pill.innerHTML = b
-    ? `<span class="dot live"></span>${esc(new URL(route.chain.blocksVia === 'rpc' ? b.rpc : b.api).host)} <span class="muted">· ${b.ms} ms</span>`
+    ? `<span class="dot live"></span>${esc(new URL(route.chain.blocksVia === 'rpc' ? b.rpc : b.api).host)} <span class="muted">· ${b.ms} ms${h.manual ? ' · chosen' : ''}</span>`
     : '<span class="dot bad"></span>No endpoint reachable';
 }
 onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpoints' && c === route.chain) viewEndpoints(); });
@@ -153,17 +153,21 @@ async function viewOverview() {
 }
 
 function viewEndpoints() {
-  const c = route.chain, h = health(c);
-  const rows = (h.list.length ? h.list : c.endpoints).map((e) => `<tr>
-    <td><b>${esc(e.name)}</b>${e.ours ? ' <span class="chip">ours</span>' : ''}${h.best === e ? ' <span class="chip blue">in use</span>' : ''}</td>
-    <td class="m muted">${esc(new URL(c.blocksVia === 'rpc' ? e.rpc : e.api).host + new URL(c.blocksVia === 'rpc' ? e.rpc : e.api).pathname.replace(/\/$/, ''))}</td>
-    <td>${e.ok === undefined ? '<span class="muted">checking…</span>' : e.ok ? (e.synced ? '<span class="ok">● in sync</span>' : '<span class="warn">● behind</span>') : `<span class="bad" title="${esc(e.error || '')}">● down</span><br><small class="muted">${esc(e.error || '')}</small>`}</td>
-    <td class="r m">${e.height ? fmt(e.height) : '—'}</td><td class="r">${e.lag ?? '—'}</td><td class="r">${e.ms ? e.ms + ' ms' : '—'}</td></tr>`).join('');
-  main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">Every ${esc(c.name)} endpoint this explorer can use. It picks ours when it is in sync, otherwise the fastest one that is.</p></div>
-    <button type="button" class="btn" id="reprobe">Check again</button></div>
-    ${card(`<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:26%">Endpoint</th><th scope="col" style="width:28%">${c.blocksVia === 'rpc' ? 'RPC' : 'REST API'}</th><th scope="col" style="width:14%">Status</th><th scope="col" style="width:12%" class="r">Height</th><th scope="col" style="width:8%" class="r">Lag</th><th scope="col" style="width:12%" class="r">Latency</th></tr></thead><tbody>${rows}</tbody></table></div>`)}
+  const c = route.chain, h = health(c), want = pinned(c);
+  const kindUrl = (e) => c.blocksVia === 'rpc' ? e.rpc : e.api;
+  const rows = (h.list.length ? h.list : c.endpoints).map((e) => `<tr class="${h.best === e ? 'mine' : ''}">
+    <td><b>${esc(e.name)}</b>${e.ours ? ' <span class="chip">ours</span>' : ''}${h.best === e ? ` <span class="chip blue">in use${h.manual ? ' · chosen' : ''}</span>` : ''}</td>
+    <td class="m muted">${esc(new URL(kindUrl(e)).host + new URL(kindUrl(e)).pathname.replace(/\/$/, ''))}</td>
+    <td>${e.ok === undefined ? '<span class="muted">checking…</span>' : e.ok ? (e.synced ? '<span class="ok">● in sync</span>' : '<span class="warn">● behind</span>') : `<span class="bad">● down</span><br><small class="muted">${esc(e.error || '')}</small>`}</td>
+    <td class="r m">${e.height ? fmt(e.height) : '—'}</td><td class="r">${e.lag ?? '—'}</td><td class="r">${e.ms ? e.ms + ' ms' : '—'}</td>
+    <td class="r">${want === e.name ? '<span class="chip">Chosen</span>' : `<button type="button" class="btn sm" data-pin="${esc(e.name)}" ${e.ok === false ? 'disabled' : ''}>Use this</button>`}</td></tr>`).join('');
+  main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">Every ${esc(c.name)} endpoint this explorer can use. <b>Auto</b> picks ours when it is in sync, otherwise the fastest one that is. Choose one yourself with <b>Use this</b>: it is kept in this browser, and Auto takes over if it stops answering.</p></div>
+    <div class="row">${want ? '<button type="button" class="btn pri" data-pin="">Back to Auto</button>' : '<span class="chip">Auto</span>'}<button type="button" class="btn" id="reprobe">Check again</button></div></div>
+    ${h.pinnedDown ? card(`<div class="pad err">Your chosen endpoint (${esc(want)}) is not answering, so Auto is in use until it is back.</div>`) : ''}
+    ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:24%">Endpoint</th><th scope="col" style="width:24%">${c.blocksVia === 'rpc' ? 'RPC' : 'REST API'}</th><th scope="col" style="width:14%">Status</th><th scope="col" style="width:11%" class="r">Height</th><th scope="col" style="width:6%" class="r">Lag</th><th scope="col" style="width:9%" class="r">Latency</th><th scope="col" style="width:12%" class="r"></th></tr></thead><tbody>${rows}</tbody></table></div>`)}
     <p class="sub">${h.at ? 'Checked ' + ago(h.at) + ' · re-checked every minute.' : 'Checking…'}</p>`;
   $('#reprobe').onclick = () => probe(c);
+  main().querySelectorAll('[data-pin]').forEach((b) => b.onclick = () => { pin(c, b.dataset.pin); viewEndpoints(); });
 }
 
 function viewSoon() {

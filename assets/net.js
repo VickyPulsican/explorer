@@ -23,11 +23,19 @@ async function timed(url, ms = TIMEOUT) {
   } finally { clearTimeout(t); }
 }
 
+// a visitor can pin one endpoint per chain (kept in this browser); if it stops answering, auto takes over
+export function pinned(chain) { try { return localStorage.getItem('vp-ep:' + chain.id) || ''; } catch { return ''; } }
+export function pin(chain, name) {
+  try { name ? localStorage.setItem('vp-ep:' + chain.id, name) : localStorage.removeItem('vp-ep:' + chain.id); } catch {}
+  const h = state.get(chain.id); if (h) rank(chain, h.list);
+}
+
 function rank(chain, list) {
   const top = Math.max(0, ...list.map((e) => e.height || 0));
   list.forEach((e) => { if (e.ok !== undefined) { e.lag = e.ok ? top - e.height : null; e.synced = e.ok && e.lag <= LAG_OK; } });
   const ranked = list.filter((e) => e.synced).sort((a, b) => (b.ours === true) - (a.ours === true) || a.ms - b.ms);
-  state.set(chain.id, { list, best: ranked[0] || null, at: Date.now() });
+  const want = pinned(chain), mine = want && list.find((e) => e.name === want && e.ok);
+  state.set(chain.id, { list, best: mine || ranked[0] || null, at: Date.now(), manual: !!mine, pinnedDown: !!want && !mine && list.some((e) => e.name === want && e.ok === false) });
   emit(chain);
 }
 
@@ -49,7 +57,7 @@ export function probe(chain) {
           done++;
           rank(chain, list);
           const h = state.get(chain.id);
-          if (h.best?.ours || done === list.length) finish();
+          if (h.best?.ours || h.manual || done === list.length) finish();
           if (done === list.length) inflight.delete(chain.id);
         });
     });

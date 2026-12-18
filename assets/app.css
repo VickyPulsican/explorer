@@ -135,3 +135,4 @@ a.who{color:var(--text)}a.who:hover{text-decoration:none}a.who:hover b{color:var
 .tally{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--chip)}.tally span{display:block;height:100%}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--muted)}
 .desc{white-space:pre-wrap;color:var(--muted);line-height:1.65;max-height:520px;overflow:auto}
+.btn:disabled{opacity:.45;cursor:not-allowed}

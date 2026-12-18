@@ -16,7 +16,8 @@ Multi-chain explorer at **[explorer.vickypulsican.com](https://explorer.vickypul
 | 2 | Blocks list + block detail (signatures, tx hashes), go to height | **live** |
 | 2 | Transactions list + tx detail (decoded messages, raw JSON), search by hash | **live** |
 | 2 | Account page (balances, delegations, rewards, recent txs), governance (live tally, countdown, our vote), proposal page | **live** |
-| 3 | Choose the endpoint by hand | next |
+| 3 | Choose the endpoint by hand (Use this / Back to Auto) | **live** |
+| 4 | Upgrade board, Keplr delegate | next |
 | 4 | Upgrade board, validator health, Keplr delegate | planned |
 
 ## Run locally
