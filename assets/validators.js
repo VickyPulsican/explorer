@@ -1,5 +1,6 @@
 import { api } from './net.js';
 import { validators, params, block, blockTime, latestBlock } from './data.js';
+import { openDelegate } from './delegate.js';
 import { $, esc, fmt, short, pct, dur, card, stat, bar, kv, errBox, avatar, fillAvatars, b64hex } from './util.js';
 
 const upColor = (u) => u === null ? 'var(--dim)' : u >= 0.995 ? 'var(--ok)' : u >= 0.97 ? 'var(--warn)' : 'var(--bad)';
@@ -69,7 +70,7 @@ export async function viewValidator(ctx, op) {
       <div class="grow"><div class="row"><h1>${esc(v.moniker)}</h1>${statusChip(v)}${v.op === c.ourValoper ? '<span class="chip">Our validator</span>' : ''}</div>
         <span class="m muted wrap">${esc(v.op)}</span>
         <span class="muted">${web ? `<a href="${esc(web)}" target="_blank" rel="noopener nofollow">${esc(new URL(web).host)}</a>` : ''}${web && v.details ? ' · ' : ''}${esc(v.details || '')}</span></div>
-      <div class="row"><button type="button" class="btn" id="copy-op">Copy address</button><span class="btn ghostbtn" title="Delegating from the explorer comes with Keplr in a later update">Delegate: soon</span></div>
+      <div class="row"><button type="button" class="btn" id="copy-op">Copy address</button>${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri" id="deleg">Delegate with Keplr</button>' : ''}</div>
     </section>
     <div class="grid4">
       ${stat('Voting power', `${short(v.tokens)} ${c.symbol}`, v.rank ? `${pct(v.share)} · rank ${v.rank} of ${data.active.length}` : 'not in the active set')}
@@ -93,6 +94,7 @@ export async function viewValidator(ctx, op) {
         ${v.signing?.tombstoned ? kv('Tombstoned', '<span class="bad">yes</span>') : ''}</div>`)}
     </div>`;
   fillAvatars(ctx.main);
+  const dl = $('#deleg'); if (dl) dl.onclick = () => openDelegate(c, v);
   $('#copy-op').onclick = (e) => { navigator.clipboard?.writeText(v.op).then(() => { e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy address'), 1500); }); };
   const ratio = v.missed === null || !allowed ? 0 : v.missed / allowed;
   $('#hchip').innerHTML = v.jailed ? '<span class="chip bad">Jailed</span>' : v.status !== 'BOND_STATUS_BONDED' ? '<span class="chip grey">Not active</span>' : ratio > 0.5 ? '<span class="chip warn">At risk</span>' : ratio > 0.1 ? '<span class="chip warn">Watch</span>' : '<span class="chip">Healthy</span>';

@@ -6,6 +6,9 @@ export const CHAINS = [
     color: '#1d8fd8', denom: 'uluxa', symbol: 'LUXA', decimals: 6, prefix: 'luxa',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: 'luxavaloper1y7jqye7t7v5s6aa2960s4xq4lqsy6glaseky77',
+    binary: 'luxad', home: '$HOME/.luxa', service: 'luxad',
+    // Keplr: lets visitors delegate from the explorer (coin type and gas prices from the cosmos chain-registry)
+    keplr: { coinType: 118, gas: { low: 0.01, average: 0.025, high: 0.04 } },
     endpoints: [
       { name: 'Vicky_Pulsican', ours: true, rpc: 'https://luxa-rpc.vickypulsican.com', api: 'https://luxa-api.vickypulsican.com' },
       { name: 'LUXA official', rpc: 'https://rpc.luxaecosystem.xyz', api: 'https://api.luxaecosystem.xyz' },
@@ -21,6 +24,7 @@ export const CHAINS = [
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
     guide: 'https://vickypulsican.com/guide.html',
     ourValoper: '',
+    binary: 'genesisd', home: '$HOME/.genesisd', service: 'genesisd',
     // GenesisL1's REST block endpoints do not answer reliably, so blocks and heights come from CometBFT RPC
     blocksVia: 'rpc',
     endpoints: [

@@ -7,6 +7,7 @@ import { viewBlocks, viewBlock } from './blocks.js';
 import { viewTxs, viewTx } from './tx.js';
 import { viewAccount } from './account.js';
 import { viewGov, viewProposal } from './gov.js';
+import { viewUpgrades } from './upgrades.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -192,7 +193,7 @@ function go() {
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
   if (r.sub === 'account') return viewAccount(ctx, r.arg);
   if (r.sub === 'proposal') return viewProposal(ctx, r.arg);
-  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx) }[r.page] || viewSoon)();
+  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */

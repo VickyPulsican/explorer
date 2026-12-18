@@ -136,3 +136,15 @@ a.who{color:var(--text)}a.who:hover{text-decoration:none}a.who:hover b{color:var
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--muted)}
 .desc{white-space:pre-wrap;color:var(--muted);line-height:1.65;max-height:520px;overflow:auto}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+/* upgrades + delegate */
+.upg{padding:24px;display:flex;flex-direction:column;gap:20px;background:radial-gradient(600px 240px at 100% 0,color-mix(in srgb,var(--warn) 10%,transparent),transparent 70%),var(--card)}
+.upname{font-size:28px;letter-spacing:-.5px}.col.tight{gap:6px}.pad0 .kv:first-child{padding-top:0}
+.cdown{display:flex;gap:10px}.cdbox{min-width:68px;padding:10px 8px;border-radius:12px;background:var(--card2);border:1px solid var(--line);text-align:center;display:flex;flex-direction:column}
+.cdbox b{font-size:24px;font-variant-numeric:tabular-nums}.cdbox small{font-size:11px;color:var(--dim)}
+h3{margin:0 0 10px;font-size:15px}
+.code{padding:16px 18px;border-radius:12px;background:var(--card2);border:1px solid var(--line);line-height:1.9;overflow-x:auto;white-space:nowrap;margin-bottom:12px}.cm{color:var(--dim)}
+.modal{border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--text);padding:22px;width:min(480px,92vw)}
+.modal::backdrop{background:rgba(0,0,0,.6)}
+.inp{min-height:46px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);font:inherit;font-size:16px}
+#dwal{font-size:13px;overflow-wrap:anywhere}
+.col>.chip,.col.tight>.chip{align-self:flex-start}
