@@ -128,3 +128,10 @@ a.who{color:var(--text)}a.who:hover{text-decoration:none}a.who:hover b{color:var
 .jsonmini{margin:0;white-space:pre-wrap;text-align:left;max-height:240px;overflow:auto;font-size:12px}
 .jsonbox{margin:0;padding:16px;border-radius:12px;background:var(--card2);border:1px solid var(--line);max-height:640px;overflow:auto;font-size:12px;white-space:pre}
 .kv b .m{font-weight:500}
+/* governance + account */
+.prop{display:flex;flex-direction:column;gap:12px;padding:20px 22px;color:var(--text)}.prop:hover{text-decoration:none;border-color:var(--accent)}
+.prop h2{font-size:19px}.live-prop{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.cd{font-variant-numeric:tabular-nums}.big-cd{font-size:22px}
+.tally{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--chip)}.tally span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--muted)}
+.desc{white-space:pre-wrap;color:var(--muted);line-height:1.65;max-height:520px;overflow:auto}

@@ -5,6 +5,8 @@ import { validators, params, latestBlock, block as getBlock } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
 import { viewBlocks, viewBlock } from './blocks.js';
 import { viewTxs, viewTx } from './tx.js';
+import { viewAccount } from './account.js';
+import { viewGov, viewProposal } from './gov.js';
 
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
@@ -25,6 +27,8 @@ function parse() {
   if (p === 'validator' && arg) return { chain, page: 'validators', sub: 'validator', arg: decodeURIComponent(arg) };
   if (p === 'block' && arg) return { chain, page: 'blocks', sub: 'block', arg };
   if (p === 'tx' && arg) return { chain, page: 'txs', sub: 'tx', arg };
+  if (p === 'account' && arg) return { chain, page: 'overview', sub: 'account', arg };
+  if (p === 'proposal' && arg) return { chain, page: 'governance', sub: 'proposal', arg };
   const page = PAGES.some(([k]) => k === p) ? p : 'overview';
   return { chain, page };
 }
@@ -182,7 +186,9 @@ function go() {
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
   if (r.sub === 'block') return viewBlock(ctx, r.arg);
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
-  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx) }[r.page] || viewSoon)();
+  if (r.sub === 'account') return viewAccount(ctx, r.arg);
+  if (r.sub === 'proposal') return viewProposal(ctx, r.arg);
+  ({ overview: viewOverview, endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */
@@ -201,13 +207,14 @@ $('#search').onsubmit = async (e) => {
   if (!q) return;
   if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
   if (/^\d+$/.test(q)) { location.hash = `#/${c.id}/block/${q}`; $('#q').value = ''; return; }
+  if (q.startsWith(c.prefix + '1') && !q.startsWith(c.prefix + 'valoper')) { location.hash = `#/${c.id}/account/${q}`; $('#q').value = ''; return; }
   if (/^(0x)?[0-9A-Fa-f]{64}$/.test(q)) { location.hash = `#/${c.id}/tx/${q.replace(/^0x/, '').toUpperCase()}`; $('#q').value = ''; return; }
   try {
     const { all } = await validators(c);
     const hit = all.find((v) => v.moniker.toLowerCase() === q.toLowerCase()) || all.find((v) => v.moniker.toLowerCase().includes(q.toLowerCase()));
     if (hit) { location.hash = `#/${c.id}/validator/${hit.op}`; $('#q').value = ''; return; }
   } catch {}
-  say(q.startsWith(c.prefix + '1') ? 'Account pages arrive in the next update.' : 'No validator matches that name.');
+  say('No block, transaction, address or validator matches that.');
 };
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); } });
 setInterval(() => document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = ago(el.dataset.t))), 1000);
