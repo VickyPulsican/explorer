@@ -68,11 +68,15 @@ const main = () => $('#view');
 
 async function viewOverview(ctx) {
   const c = route.chain;
+  const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', b: 'M6 11V7a6 6 0 0 1 12 0v4M5 11h14v10H5z', v: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4' };
   main().innerHTML = `
-    <div class="head"><div><h1 class="row">${badge(c, 'lg')}${esc(c.name)} <span class="tag">${esc(c.chainId)}</span></h1>
-    <p class="sub">Data read live from public RPC/API endpoints, ours first.</p></div>
-    <span class="livebadge"><span class="dot live"></span>Live · updates every block</span></div>
-    <div class="grid4" id="stats">${['Block height', 'Avg block time', 'Bonded ratio', 'Active validators'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
+    <section class="hero">
+      <div class="hero-l">${badge(c, 'xl')}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · ${esc(c.chainId)}</span><h1>${esc(c.name)}</h1>
+        <p class="sub">Blocks, validators and governance, read live from public endpoints. Ours first, community ones as backup.</p></div></div>
+      <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span>
+        <div class="nextblk" aria-hidden="true"><span id="nb"></span></div><span class="small muted" id="nbt">&nbsp;</span></div>
+    </section>
+    <div class="grid4" id="stats">${[['Block height', 'h'], ['Avg block time', 't'], ['Bonded ratio', 'b'], ['Active validators', 'v']].map(([l, k]) => stat(l, '<span class="sk"></span>', '&nbsp;', '', IC[k])).join('')}</div>
     <div id="ourval"></div>
     <div class="grid2">
       ${card(`<div class="sect"><h2>Latest blocks</h2></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:24%">Height</th><th scope="col" style="width:46%">Proposer</th><th scope="col" style="width:10%" class="r">Txs</th><th scope="col" style="width:20%" class="r">Time</th></tr></thead><tbody id="blocks"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
@@ -83,9 +87,16 @@ async function viewOverview(ctx) {
   const vals = validators(c).catch(() => ({ byHex: new Map(), active: [] }));
 
   const block = (h) => getBlock(c, h);
+  let fresh = new Set(), avgBt = 6;
+  const heroTick = (b) => {
+    const el = $('#hh'); if (!el) return;
+    el.textContent = '#' + fmt(b.header.height);
+    const nb = $('#nb'); nb.style.animation = 'none'; void nb.offsetWidth; nb.style.animation = `fillbar ${avgBt}s linear forwards`;
+    $('#nbt').textContent = `next block in ~${avgBt.toFixed(1)} s`;
+  };
   const row = (b, byHex) => {
     const v = byHex.get(b64hex(b.header.proposer_address));
-    return `<tr><td><a class="m" href="#/${c.id}/block/${b.header.height}">${fmt(b.header.height)}</a></td><td>${v ? `<a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}${esc(v.moniker)}</a>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
+    return `<tr class="${fresh.has(+b.header.height) ? 'new' : ''}"><td><a class="m" href="#/${c.id}/block/${b.header.height}">${fmt(b.header.height)}</a></td><td>${v ? `<a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}${esc(v.moniker)}</a>` : `<span class="m muted">${b64hex(b.header.proposer_address).slice(0, 12)}…</span>`}</td><td class="r">${(b.data.txs || []).length}</td><td class="r muted" data-t="${b.header.time}">${ago(b.header.time)}</td></tr>`;
   };
 
   async function tick(first) {
@@ -99,6 +110,7 @@ async function viewOverview(ctx) {
         blocks = [latest, ...prev.filter(Boolean)];
         const old = await block(h - 100).catch(() => null);
         const bt = old ? (new Date(latest.header.time) - new Date(old.header.time)) / 100000 : null;
+        if (bt) avgBt = bt;
         const [pool, supply, inflation, slashing, staking] = await Promise.all([
           api(c, '/cosmos/staking/v1beta1/pool').catch(() => null),
           api(c, `/cosmos/bank/v1beta1/supply/by_denom?denom=${c.denom}`).catch(() => null),
@@ -111,10 +123,10 @@ async function viewOverview(ctx) {
         const ratio = bonded && total ? (bonded / total) * 100 : null;
         const maxv = staking?.params?.max_validators;
         $('#stats').innerHTML = [
-          stat('Block height', `<span id="hgt">${fmt(h)}</span>`, bt ? `+1 every ~${bt.toFixed(1)} s` : '&nbsp;'),
-          stat('Avg block time', bt ? bt.toFixed(2) + ' s' : '—', 'last 100 blocks'),
-          stat('Bonded ratio', ratio ? ratio.toFixed(1) + '%' : '—', bonded ? `${short(bonded)} ${c.symbol} staked` : '&nbsp;', ratio ? bar(ratio) : ''),
-          stat('Active validators', fmt(active.length), maxv ? `of ${maxv} slots` : 'bonded'),
+          stat('Block height', `<span id="hgt">${fmt(h)}</span>`, bt ? `+1 every ~${bt.toFixed(1)} s` : '&nbsp;', '', IC.h),
+          stat('Avg block time', bt ? bt.toFixed(2) + ' s' : '—', 'last 100 blocks', '', IC.t),
+          stat('Bonded ratio', ratio ? ratio.toFixed(1) + '%' : '—', bonded ? `${short(bonded)} ${c.symbol} staked` : '&nbsp;', ratio ? bar(ratio) : '', IC.b),
+          stat('Active validators', fmt(active.length), maxv ? `of ${maxv} slots` : 'bonded', '', IC.v),
         ].join('');
         const sp = slashing?.params;
         const unb = staking?.params?.unbonding_time ? Math.round(parseInt(staking.params.unbonding_time) / 86400) + ' days' : '—';
@@ -141,10 +153,12 @@ async function viewOverview(ctx) {
       } else if (h > lastH) {
         const add = [latest];
         for (let i = h - 1; i > lastH && add.length < 4; i--) add.push(await block(i).catch(() => null));
+        fresh = new Set(add.filter(Boolean).map((b) => +b.header.height));
         const seen = new Set();
         blocks = [...add.filter(Boolean), ...blocks].filter((b) => !seen.has(b.header.height) && seen.add(b.header.height)).sort((a, b) => b.header.height - a.header.height).slice(0, 8);
         const el = $('#hgt'); if (el) el.textContent = fmt(h);
       }
+      if (h !== lastH) heroTick(latest);
       lastH = h;
       $('#blocks').innerHTML = blocks.map((b) => row(b, byHex)).join('');
       fillAvatars($('#blocks'));

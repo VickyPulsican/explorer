@@ -10,7 +10,7 @@ export const pct = (x, d = 2) => (x * 100).toFixed(d) + '%';
 export const dur = (sec) => { sec = Math.max(0, Math.round(sec)); const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} m` : `${m} m`; };
 export const icon = (d, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 export const card = (inner, cls = '') => `<section class="card ${cls}">${inner}</section>`;
-export const stat = (label, value, note, extra = '') => `<div class="card stat"><span class="lbl">${label}</span><span class="val">${value}</span><span class="note">${note}</span>${extra}</div>`;
+export const stat = (label, value, note, extra = '', ico = '') => `<div class="card stat">${ico ? `<span class="sico" aria-hidden="true">${icon(ico, 18)}</span>` : ''}<span class="lbl">${label}</span><span class="val">${value}</span><span class="note">${note}</span>${extra}</div>`;
 export const bar = (p, color = 'var(--accent)') => `<div class="bar"><span style="width:${Math.max(0, Math.min(100, p))}%;background:${color}"></span></div>`;
 export const kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
 export const errBox = (e) => card(`<div class="pad err">Could not load data from any endpoint (${esc(e.message || e)}). It retries on its own; the Endpoints page shows which ones answer.</div>`);
