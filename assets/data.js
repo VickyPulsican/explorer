@@ -53,9 +53,11 @@ export const validators = (c) => memo(c.id + ':vals', 120000, async () => {
   const inactive = list.filter((v) => v.status !== 'BOND_STATUS_BONDED').sort((a, b) => b.tokens - a.tokens);
   const total = active.reduce((a, v) => a + v.tokens, 0);
   let cum = 0;
-  active.forEach((v, i) => { v.rank = i + 1; v.share = total ? v.tokens / total : 0; cum += v.share; v.cum = cum; });
+  // Stake concentration: warn above the cap (4%, or 2x a fair share on small sets so not every validator is flagged).
+  const cap = c.stakeCap ?? Math.max(0.04, active.length ? 2 / active.length : 1);
+  active.forEach((v, i) => { v.rank = i + 1; v.share = total ? v.tokens / total : 0; cum += v.share; v.cum = cum; v.overCap = v.share > cap; });
   const byHex = new Map(list.filter((v) => v.hex).map((v) => [v.hex, v]));
-  return { active, inactive, all: list, total, byHex, window };
+  return { active, inactive, all: list, total, byHex, window, cap };
 });
 
 // Blocks in the REST shape ({ block_id, block }); chains with blocksVia 'rpc' read CometBFT RPC and are converted.

@@ -55,6 +55,7 @@ export function openDelegate(c, v) {
   dlg.innerHTML = `<form method="dialog" class="col" id="dform">
     <div class="row sb"><h2>Delegate to ${esc(v.moniker)}</h2><button class="icon-btn" value="x" aria-label="Close">✕</button></div>
     <p class="sub small">Your tokens stay in your wallet's control: delegation is non-custodial and you can redelegate or unbond any time (unbonding takes the chain's unbonding time). Signing happens in Keplr.</p>
+    ${v.overCap ? `<p class="small warn">⚠ ${esc(v.moniker)} already has ${(v.share * 100).toFixed(2)}% of total stake. Spreading stake to smaller validators keeps the network decentralized.</p>` : ''}
     <div class="mini"><small>Wallet</small><b id="dwal">Not connected</b><small id="dbal"></small></div>
     <label class="col tight"><span class="small muted">Amount (${esc(c.symbol)})</span><input id="damt" type="number" min="0" step="any" inputmode="decimal" placeholder="0.0" class="inp"></label>
     <p class="small muted" id="dfee"></p>

@@ -12,7 +12,8 @@ export async function viewValidators(ctx) {
   ctx.main.innerHTML = `<div class="head"><div><h1>Validators</h1><p class="sub">Voting power, commission and signing over the slashing window.</p></div>
     <div class="tabs" role="tablist" aria-label="Validator set"><button type="button" role="tab" aria-selected="true" data-tab="active">Active</button><button type="button" role="tab" aria-selected="false" data-tab="inactive">Inactive</button></div></div>
     <div class="grid4" id="vstats">${['Bonded tokens', 'Active set', 'Signing window', 'Unbonding time'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
-    <label class="filter"><span class="sr">Filter validators</span><input id="vf" type="search" placeholder="Filter by name or address" autocomplete="off"></label>
+    <div class="row vtools"><label class="filter"><span class="sr">Filter validators</span><input id="vf" type="search" placeholder="Filter by name or address" autocomplete="off"></label>
+    <label class="capt" id="capt" hidden><input type="checkbox" id="vcap"> <span></span></label></div>
     <div id="vtable">${card('<div class="pad muted">Loading validators…</div>')}</div>`;
   let data, p, tab = 'active';
   try { [data, p] = await Promise.all([validators(c), params(c)]); } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); return; }
@@ -24,27 +25,34 @@ export async function viewValidators(ctx) {
     stat('Signing window', s ? fmt(s.signed_blocks_window) + ' blocks' : '—', s ? `jail below ${pct(+s.min_signed_per_window, 0)} signed` : '&nbsp;'),
     stat('Unbonding time', st ? Math.round(parseInt(st.unbonding_time) / 86400) + ' days' : '—', 'chain parameter'),
   ].join('');
+  const capPct = pct(data.cap, data.cap * 100 % 1 ? 1 : 0);
+  const nOver = data.active.filter((v) => v.overCap).length;
+  if (nOver) { $('#capt').hidden = false; $('#capt span').textContent = `Only validators below ${capPct} of stake`; }
   $('[data-tab="inactive"]').textContent = `Inactive (${data.inactive.length})`;
   $('[data-tab="active"]').textContent = `Active (${data.active.length})`;
   const draw = () => {
     const q = $('#vf').value.trim().toLowerCase();
-    const rows = (tab === 'active' ? data.active : data.inactive).filter((v) => !q || v.moniker.toLowerCase().includes(q) || v.op.includes(q));
+    const below = $('#vcap').checked && tab === 'active';
+    const rows = (tab === 'active' ? data.active : data.inactive).filter((v) => (!q || v.moniker.toLowerCase().includes(q) || v.op.includes(q)) && (!below || !v.overCap));
+    const warn = (v) => tab === 'active' && v.overCap;
     const ours = (v) => v.op === c.ourValoper;
     $('#vtable').innerHTML = card(`<div class="tw"><table class="t wide"><thead><tr>
       <th scope="col" style="width:5%">#</th><th scope="col" style="width:27%">Validator</th><th scope="col" style="width:17%">Voting power</th>
       ${tab === 'active' ? '<th scope="col" style="width:13%">Cumulative</th>' : '<th scope="col" style="width:13%">Status</th>'}
       <th scope="col" style="width:10%" class="r">Commission</th><th scope="col" style="width:18%">Uptime</th><th scope="col" style="width:10%" class="r"></th></tr></thead><tbody>
-      ${rows.map((v, i) => `<tr class="${ours(v) ? 'mine' : ''}">
+      ${rows.map((v, i) => `<tr class="${ours(v) ? 'mine' : ''}${warn(v) ? ' over' : ''}">
         <td class="muted">${v.rank || i + 1}</td>
         <td><a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}<span class="stack"><b>${esc(v.moniker)}</b>${ours(v) ? '<small class="ok">Our validator</small>' : ''}</span></a></td>
-        <td><span class="stack"><span>${short(v.tokens)} ${c.symbol}</span><small class="muted">${tab === 'active' ? pct(v.share) : '&nbsp;'}</small></span></td>
+        <td><span class="stack"><span>${short(v.tokens)} ${c.symbol}</span>${warn(v) ? `<small class="warn">⚠ ${pct(v.share)}</small>` : `<small class="muted">${tab === 'active' ? pct(v.share) : '&nbsp;'}</small>`}</span></td>
         <td>${tab === 'active' ? `<span class="stack"><small class="muted">${pct(v.cum, 1)}</small>${bar(v.cum * 100, 'var(--line)')}</span>` : statusChip(v)}</td>
         <td class="r">${pct(v.rate, v.rate * 100 % 1 ? 1 : 0)}</td>
         <td><span class="upt">${bar(v.uptime === null ? 0 : v.uptime * 100, upColor(v.uptime))}<small style="color:${upColor(v.uptime)}">${v.uptime === null ? '—' : pct(v.uptime)}</small></span></td>
-        <td class="r"><a class="btn sm ${ours(v) ? 'pri' : ''}" href="#/${c.id}/validator/${v.op}">View</a></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No validator matches.</td></tr>'}
+        <td class="r"><a class="btn sm ${ours(v) ? 'pri' : ''}" href="#/${c.id}/validator/${v.op}">View</a></td></tr>${warn(v) ? `<tr class="overnote"><td colspan="7">⚠ <b>This validator has more than ${capPct} of total stake.</b> For a more decentralized network, consider <a href="#" data-below>validators below ${capPct}</a>.</td></tr>` : ''}`).join('') || '<tr><td colspan="7" class="muted">No validator matches.</td></tr>'}
       </tbody></table></div>`);
     fillAvatars($('#vtable'));
+    $('#vtable').querySelectorAll('[data-below]').forEach((a) => a.onclick = (e) => { e.preventDefault(); $('#vcap').checked = true; draw(); });
   };
+  $('#vcap').onchange = () => draw();
   ctx.main.querySelectorAll('[role=tab]').forEach((b) => b.onclick = () => {
     tab = b.dataset.tab; ctx.main.querySelectorAll('[role=tab]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw();
   });
@@ -72,6 +80,7 @@ export async function viewValidator(ctx, op) {
         <span class="muted">${web ? `<a href="${esc(web)}" target="_blank" rel="noopener nofollow">${esc(new URL(web).host)}</a>` : ''}${web && v.details ? ' · ' : ''}${esc(v.details || '')}</span></div>
       <div class="row"><button type="button" class="btn" id="copy-op">Copy address</button>${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri" id="deleg">Delegate with Keplr</button>' : ''}</div>
     </section>
+    ${v.overCap ? `<div class="capwarn">⚠ <span><b>${esc(v.moniker)} has ${pct(v.share)} of total stake</b>, more than ${pct(data.cap, data.cap * 100 % 1 ? 1 : 0)}. For a more decentralized network, consider <a href="#/${c.id}/validators">validators with less stake</a>.</span></div>` : ''}
     <div class="grid4">
       ${stat('Voting power', `${short(v.tokens)} ${c.symbol}`, v.rank ? `${pct(v.share)} · rank ${v.rank} of ${data.active.length}` : 'not in the active set')}
       ${stat('Commission', pct(v.rate, v.rate * 100 % 1 ? 1 : 0), `max ${pct(v.maxRate, 0)} · max change ${pct(v.maxChange, 0)}/day`)}
