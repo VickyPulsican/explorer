@@ -505,3 +505,14 @@ small.warn,p.warn{color:var(--warn)}
 .siglegend{display:inline-flex;gap:10px;align-items:center}.siglegend i{display:inline-block;width:4px;height:12px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .siglegend i.s{background:#2dd4bf}.siglegend i.p{background:#ffd166}.siglegend i.m{background:var(--bad)}
 .sigfoot{margin-top:6px}.sigfoot b{color:var(--text)}.sigfoot b.bad{color:var(--bad)}
+/* uptime page */
+.upt-tools{gap:14px;align-items:center;flex-wrap:wrap}
+.ugrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.ucell{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;transition:border-color .15s,transform .15s}
+.ucell:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));text-decoration:none;transform:translateY(-1px)}
+.ucell.mine{border-color:color-mix(in srgb,var(--accent) 60%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
+.ucell .uh{display:flex;align-items:center;gap:8px;min-width:0;font-size:13.5px}
+.ucell .uh b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.ucell .uh i{font-style:normal;font-weight:700;font-size:12.5px}.ucell .uh i.ok{color:var(--ok)}.ucell .uh i.bad{color:var(--bad)}
+.ucell .av.sm{width:22px;height:22px;font-size:9px}
+.sigstrip.ustrip{flex-direction:row;align-items:flex-end;height:30px;margin-top:0;padding:4px 6px;gap:2px}

@@ -8,6 +8,7 @@ import { viewTxs, viewTx } from './tx.js';
 import { viewAccount } from './account.js';
 import { viewGov, viewProposal } from './gov.js';
 import { viewUpgrades } from './upgrades.js';
+import { viewUptime } from './uptime.js';
 import { viewHome } from './home.js';
 import { openDelegate, connectKeplr, walletOf, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
@@ -17,6 +18,7 @@ const PAGES = [
   ['blocks', 'Blocks', 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12'],
   ['txs', 'Transactions', 'M7 7h13l-3-3M17 17H4l3 3'],
   ['validators', 'Validators', 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4'],
+  ['uptime', 'Uptime', 'M3 12h4l3-8 4 16 3-8h4'],
   ['governance', 'Governance', 'M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-7 10 7z'],
   ['upgrades', 'Upgrade board', 'M12 19V5M5 12l7-7 7 7'],
   ['endpoints', 'Endpoints', 'M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v.01'],
@@ -249,7 +251,7 @@ function go() {
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
   if (r.sub === 'account') return viewAccount(ctx, r.arg);
   if (r.sub === 'proposal') return viewProposal(ctx, r.arg);
-  ({ overview: () => viewOverview(ctx), endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx) }[r.page] || viewSoon)();
+  ({ overview: () => viewOverview(ctx), endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx), uptime: () => viewUptime(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */
