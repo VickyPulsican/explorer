@@ -563,3 +563,7 @@ td .stack:has(.own-s){display:block}td .stack:has(.own-s)>span{display:block}
 .gcol>.card:last-child>.pad{flex:1}
 .calcbox{justify-content:space-between}
 .calcdel{width:100%;margin-top:auto}
+.calcbox{justify-content:flex-start}
+.calcbox .calcrow{margin-top:2px}
+a.calcdel{display:flex;justify-content:center;text-decoration:none}
+.calcbox .calcrow{flex:1}.calcbox .calc div{justify-content:center}.calcdel{margin-top:0}

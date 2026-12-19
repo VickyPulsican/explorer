@@ -27,7 +27,7 @@ export const CHAINS = [
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
     guide: 'https://vickypulsican.com/guide.html?g=genesisl1-validator',
     about: 'GenesisL1 is a public, EVM-compatible Layer 1 for verifiable data, machine-learning models and digital assets. L1 is its native coin for gas, staking and governance.',
-    ourValoper: 'genesisvaloper1hvan9p4ghg6xz26ksgw9vkhghkvxfq0shh60n2',
+    ourValoper: 'genesisvaloper1hvan9p4ghg6xz26ksgw9vkhghkvxfq0shh60n2', stakeUrl: 'https://ping.pub/genesisL1/staking/{op}',
     binary: 'genesisd', home: '$HOME/.genesisd', service: 'genesisd',
     // GenesisL1's REST block endpoints do not answer reliably, so blocks and heights come from CometBFT RPC
     blocksVia: 'rpc',
@@ -47,7 +47,7 @@ export const CHAINS = [
     color: '#7c3aed', denom: 'umuc', symbol: 'MUC', decimals: 6, prefix: 'muc',
     guide: 'https://vickypulsican.com/guide.html?g=mucoin-validator',
     about: 'MuCoin is a Cosmos SDK mainnet. Its MUC token pays fees and secures the network through proof-of-stake.',
-    ourValoper: 'mucvaloper1gjyc6xz6n5z26zdw0l60ynlt57uek7ak3d5pfm',
+    ourValoper: 'mucvaloper1gjyc6xz6n5z26zdw0l60ynlt57uek7ak3d5pfm', stakeUrl: 'https://mucoin.org/staking?validator={op}',
     binary: 'mucoind', home: '$HOME/.mucoin', service: 'mucoind',
     endpoints: [
       { name: 'MuCoin official', rpc: 'https://rpc.mucoin.org', api: 'https://rest.mucoin.org' },

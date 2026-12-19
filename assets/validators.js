@@ -116,7 +116,7 @@ export async function viewValidator(ctx, op) {
       ${card(`<div class="pad col calcbox"><div class="row sb"><h2>Staking calculator</h2><span class="chip" id="aprchip">APR …</span></div>
         <div class="calcrow"><label class="calcin"><span class="sr">Amount</span><input id="calcamt" class="inp" type="number" min="0" step="any" inputmode="decimal" value="1000"><em>${esc(c.symbol)}</em></label>
         <div class="calc" id="calcout"></div></div>
-        ${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri calcdel" id="deleg2">Delegate with Keplr</button>' : ''}</div>`)}</div>
+        ${calcAction(c, v)}</div>`)}</div>
       <div class="col gcol">
       ${card(`<div class="pad col"><h2>Economics &amp; rewards</h2>
         <div class="econ">
@@ -160,6 +160,7 @@ export async function viewValidator(ctx, op) {
   rewards(ctx, c, v);
   calculator(ctx, c, v);
   const d2 = $('#deleg2'); if (d2) d2.onclick = () => openDelegate(c, v);
+  const cp2 = $('#copy-op2'); if (cp2) cp2.onclick = () => navigator.clipboard?.writeText(v.op).then(() => { cp2.textContent = 'Copied'; setTimeout(() => (cp2.textContent = 'Copy validator address'), 1500); });
   // signing timeline: a block's last_commit holds the signatures for the block before it
   if (v.hex) {
     const N = 60, top = +(await latestBlock(c)).header.height;
@@ -183,6 +184,12 @@ export async function viewValidator(ctx, op) {
   }
 }
 
+const calcAction = (c, v) => {
+  const active = v.status === 'BOND_STATUS_BONDED' && !v.jailed;
+  if (c.keplr && active) return '<button type="button" class="btn pri calcdel" id="deleg2">Delegate with Keplr</button>';
+  if (c.stakeUrl && active) { const u = c.stakeUrl.replace('{op}', v.op); let host = ''; try { host = new URL(u).host.replace(/^www\./, ''); } catch {} return `<a class="btn pri calcdel" href="${esc(u)}" target="_blank" rel="noopener">Delegate on ${esc(host)} ↗</a>`; }
+  return '<button type="button" class="btn calcdel" id="copy-op2">Copy validator address</button>';
+};
 const minSelfText = (c, raw) => { const n = Number(raw || 0) / 10 ** c.decimals; return n >= 0.0001 ? `${fmt(n, n < 1 ? 4 : 2)} ${esc(c.symbol)}` : `${fmt(raw)} ${esc(c.denom)}`; };
 const decSum = (c, arr) => (arr || []).filter((x) => x.denom === c.denom).reduce((a, x) => a + parseFloat(x.amount) / 10 ** c.decimals, 0);
 async function rewards(ctx, c, v) {
