@@ -30,6 +30,15 @@ export function pin(chain, name) {
   const h = state.get(chain.id); if (h) rank(chain, h.list);
 }
 
+// RPC and REST can also be chosen separately (e.g. RPC from one provider, REST from another)
+const kkey = (chain, kind) => 'vp-ep:' + chain.id + ':' + kind;
+export function pinnedKind(chain, kind) { try { return localStorage.getItem(kkey(chain, kind)) || ''; } catch { return ''; } }
+export function pinKind(chain, kind, name) {
+  try { name ? localStorage.setItem(kkey(chain, kind), name) : localStorage.removeItem(kkey(chain, kind)); } catch {}
+  const h = state.get(chain.id); if (h) rank(chain, h.list);
+}
+export function unpinAll(chain) { pin(chain, ''); pinKind(chain, 'rpc', ''); pinKind(chain, 'api', ''); }
+
 function rank(chain, list) {
   const top = Math.max(0, ...list.map((e) => e.height || 0));
   list.forEach((e) => { if (e.ok !== undefined) { e.lag = e.ok ? top - e.height : null; e.synced = e.ok && e.lag <= LAG_OK; } });
@@ -73,12 +82,21 @@ async function get(chain, kind, path) {
   let h = health(chain);
   if (!h.best) h = await probe(chain);
   else if (Date.now() - h.at > 60000) probe(chain);
-  const order = [...new Set([h.best, ...h.list.filter((e) => e.synced), ...h.list.filter((e) => e.ok && !e.synced)])].filter((e) => e && e[kind]);
+  const want = pinnedKind(chain, kind), chosen = want && h.list.find((e) => e.name === want && e[kind] && e.ok !== false && !e[kind + 'Down']);
+  const order = [...new Set([chosen, h.best, ...h.list.filter((e) => e.synced), ...h.list.filter((e) => e.ok && !e.synced)])].filter((e) => e && e[kind]);
   if (!order.length) throw new Error('no endpoint reachable');
   let last;
   for (const e of order.slice(0, 3)) {
     try { return (await timed(e[kind] + path, 7000)).j; }
-    catch (err) { last = err; if (err.message === 'timeout' || /CORS|offline/.test(err.message)) { e.ok = false; e.synced = false; rank(chain, h.list); } }
+    catch (err) {
+      last = err;
+      if (err.message === 'timeout' || /CORS|offline/.test(err.message)) {
+        // only the probed kind decides health; a failing other kind is marked separately
+        const probedKind = chain.blocksVia === 'rpc' ? 'rpc' : 'api';
+        if (kind === probedKind) { e.ok = false; e.synced = false; } else e[kind + 'Down'] = true;
+        rank(chain, h.list);
+      }
+    }
   }
   throw last;
 }

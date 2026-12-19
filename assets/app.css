@@ -567,3 +567,6 @@ td .stack:has(.own-s){display:block}td .stack:has(.own-s)>span{display:block}
 .calcbox .calcrow{margin-top:2px}
 a.calcdel{display:flex;justify-content:center;text-decoration:none}
 .calcbox .calcrow{flex:1}.calcbox .calc div{justify-content:center}.calcdel{margin-top:0}
+/* endpoints: choose RPC / REST separately */
+.epbtns{display:inline-flex;gap:5px;flex-wrap:nowrap;justify-content:flex-end}.epbtns .btn.sm,.epbtns .chip{padding:0 9px;min-height:30px;font-size:12px}
+.epuse{color:var(--text);font-weight:600;border-bottom:2px solid var(--accent)}

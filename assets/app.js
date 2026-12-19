@@ -1,5 +1,5 @@
 import { CHAINS, chainById } from './chains.js';
-import { api, probe, health, onHealth, pin, pinned } from './net.js';
+import { api, probe, health, onHealth, pin, pinned, pinnedKind, pinKind, unpinAll } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
 import { validators, params, latestBlock, block as getBlock, blockTime } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
@@ -108,7 +108,9 @@ function renderPill() {
   pill.href = `#/${route.chain.id}/endpoints`;
   if (!h.at) { pill.innerHTML = '<span class="dot wait"></span>Connecting…'; return; }
   pill.innerHTML = b
-    ? `<span class="dot live"></span>${esc(b.name)}${h.manual ? ' <span class="muted">· chosen</span>' : ''}`
+    ? (() => { const r = pinnedKind(route.chain, 'rpc'), a = pinnedKind(route.chain, 'api');
+        if (r || a) return `<span class="dot live"></span>${r ? 'RPC ' + esc(r) : esc(b.name)} · ${a ? 'API ' + esc(a) : esc(b.name)} <span class="muted">· chosen</span>`;
+        return `<span class="dot live"></span>${esc(b.name)}${h.manual ? ' <span class="muted">· chosen</span>' : ''}`; })()
     : '<span class="dot bad"></span>No endpoint reachable';
 }
 onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpoints' && c === route.chain) viewEndpoints(); });
@@ -215,21 +217,31 @@ async function viewOverview(ctx) {
 }
 
 function viewEndpoints() {
-  const c = route.chain, h = health(c), want = pinned(c);
-  const kindUrl = (e) => c.blocksVia === 'rpc' ? e.rpc : e.api;
+  const c = route.chain, h = health(c), want = pinned(c), wRpc = pinnedKind(c, 'rpc'), wApi = pinnedKind(c, 'api');
+  const anyPin = want || wRpc || wApi;
+  const host = (u) => { try { const x = new URL(u); return x.host + x.pathname.replace(/\/$/, ''); } catch { return '—'; } };
+  const inUse = (e, kind) => (kind === 'rpc' ? wRpc : wApi) ? (kind === 'rpc' ? wRpc : wApi) === e.name : h.best === e;
+  const btn = (e, kind, label) => !e[kind] ? '<span class="muted small">—</span>'
+    : (kind === 'rpc' ? wRpc : wApi) === e.name ? `<span class="chip">${label} ✓</span>`
+    : `<button type="button" class="btn sm" data-k="${kind}" data-n="${esc(e.name)}" ${e.ok === false ? 'disabled' : ''}>${label}</button>`;
   const rows = (h.list.length ? h.list : c.endpoints).map((e) => `<tr class="${h.best === e ? 'mine' : ''}">
     <td><b>${esc(e.name)}</b>${e.ours ? ' <span class="chip">ours</span>' : ''}${h.best === e ? ` <span class="chip blue">in use${h.manual ? ' · chosen' : ''}</span>` : ''}</td>
-    <td class="m muted">${esc(new URL(kindUrl(e)).host + new URL(kindUrl(e)).pathname.replace(/\/$/, ''))}</td>
+    <td class="m muted small">${e.rpc ? `<span class="${inUse(e, 'rpc') ? 'epuse' : ''}">${esc(host(e.rpc))}</span>` : '—'}</td>
+    <td class="m muted small">${e.api ? `<span class="${inUse(e, 'api') ? 'epuse' : ''}">${esc(host(e.api))}</span>` : '—'}</td>
     <td>${e.ok === undefined ? '<span class="muted">checking…</span>' : e.ok ? (e.synced ? '<span class="ok">● in sync</span>' : '<span class="warn">● behind</span>') : `<span class="bad">● down</span><br><small class="muted">${esc(e.error || '')}</small>`}</td>
     <td class="r m">${e.height ? fmt(e.height) : '—'}</td><td class="r">${e.lag ?? '—'}</td><td class="r">${e.ms ? e.ms + ' ms' : '—'}</td>
-    <td class="r">${want === e.name ? '<span class="chip">Chosen</span>' : `<button type="button" class="btn sm" data-pin="${esc(e.name)}" ${e.ok === false ? 'disabled' : ''}>Use this</button>`}</td></tr>`).join('');
-  main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">Every ${esc(c.name)} endpoint this explorer can use. <b>Auto</b> picks ours when it is in sync, otherwise the fastest one that is. Choose one yourself with <b>Use this</b>: it is kept in this browser, and Auto takes over if it stops answering.</p></div>
-    <div class="row">${want ? '<button type="button" class="btn pri" data-pin="">Back to Auto</button>' : '<span class="chip">Auto</span>'}<button type="button" class="btn" id="reprobe">Check again</button></div></div>
+    <td class="r"><span class="epbtns">${want === e.name ? '<span class="chip">Both ✓</span>' : `<button type="button" class="btn sm" data-pin="${esc(e.name)}" ${e.ok === false ? 'disabled' : ''}>Both</button>`}${btn(e, 'rpc', 'RPC')}${btn(e, 'api', 'API')}</span></td></tr>`).join('');
+  const chosen = [want && `both: <b>${esc(want)}</b>`, wRpc && `RPC: <b>${esc(wRpc)}</b>`, wApi && `REST API: <b>${esc(wApi)}</b>`].filter(Boolean).join(' · ');
+  main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">Every ${esc(c.name)} endpoint this explorer can use. <b>Auto</b> picks ours when it is in sync, otherwise the fastest one that is. Choose one provider for both with <b>Both</b>, or pick the <b>RPC</b> and the <b>REST API</b> separately. Choices are kept in this browser, and Auto takes over if a choice stops answering.</p></div>
+    <div class="row">${anyPin ? '<button type="button" class="btn pri" id="unpin">Back to Auto</button>' : '<span class="chip">Auto</span>'}<button type="button" class="btn" id="reprobe">Check again</button></div></div>
+    ${anyPin ? card(`<div class="pad small">Your choice: ${chosen}</div>`) : ''}
     ${h.pinnedDown ? card(`<div class="pad err">Your chosen endpoint (${esc(want)}) is not answering, so Auto is in use until it is back.</div>`) : ''}
-    ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:24%">Endpoint</th><th scope="col" style="width:24%">${c.blocksVia === 'rpc' ? 'RPC' : 'REST API'}</th><th scope="col" style="width:14%">Status</th><th scope="col" style="width:11%" class="r">Height</th><th scope="col" style="width:6%" class="r">Lag</th><th scope="col" style="width:9%" class="r">Latency</th><th scope="col" style="width:12%" class="r"></th></tr></thead><tbody>${rows}</tbody></table></div>`)}
-    <p class="sub">${h.at ? 'Checked ' + ago(h.at) + ' · re-checked every minute.' : 'Checking…'}</p>`;
+    ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:15%">Endpoint</th><th scope="col" style="width:16%">RPC</th><th scope="col" style="width:16%">REST API</th><th scope="col" style="width:11%">Status</th><th scope="col" style="width:9%" class="r">Height</th><th scope="col" style="width:5%" class="r">Lag</th><th scope="col" style="width:7%" class="r">Latency</th><th scope="col" style="width:21%" class="r">Use for</th></tr></thead><tbody>${rows}</tbody></table></div>`)}
+    <p class="sub">${h.at ? 'Checked ' + ago(h.at) + ' · re-checked every minute.' : 'Checking…'} Health is measured on the ${c.blocksVia === 'rpc' ? 'RPC' : 'REST API'}; if a chosen ${c.blocksVia === 'rpc' ? 'REST API' : 'RPC'} fails, the next healthy one is used.</p>`;
   $('#reprobe').onclick = () => probe(c);
+  const u = $('#unpin'); if (u) u.onclick = () => { unpinAll(c); viewEndpoints(); };
   main().querySelectorAll('[data-pin]').forEach((b) => b.onclick = () => { pin(c, b.dataset.pin); viewEndpoints(); });
+  main().querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { pinKind(c, b.dataset.k, b.dataset.n); viewEndpoints(); });
 }
 
 function viewSoon() {
