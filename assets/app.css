@@ -481,3 +481,27 @@ small.warn,p.warn{color:var(--warn)}
 /* wide screens / zoomed out: use the space, keep content centred */
 #view{max-width:1760px;width:100%;margin-inline:auto;box-sizing:border-box}
 @media (min-width:2200px){#view{max-width:2000px}}
+/* transaction kinds */
+.kb{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--k);background:color-mix(in srgb,var(--k) 14%,transparent);border:1px solid color-mix(in srgb,var(--k) 38%,transparent)}
+.kb i{font-style:normal;font-weight:500;opacity:.75}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600}
+.st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.st.ok{color:var(--ok)}.st.bad{color:var(--bad)}
+.ksum .eyebrow{display:block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc-hi,var(--accent));font-weight:700;margin-bottom:4px}
+.ksum h2{margin:0}
+.ksum-kpi{display:flex;gap:26px}.ksum-kpi span{display:flex;flex-direction:column;gap:2px}.ksum-kpi small{color:var(--dim);font-size:11.5px}.ksum-kpi b{font-family:var(--display,inherit);font-size:17px}
+.kstack{display:flex;height:14px;border-radius:999px;overflow:hidden;gap:3px;margin:6px 0 2px}
+.kstack span{background:var(--k);min-width:6px;border-radius:3px;opacity:.9;transition:opacity .15s}.kstack span:hover{opacity:1}
+.klegend{display:flex;flex-wrap:wrap;gap:10px 22px;font-size:13px;color:var(--muted)}
+.klegend span{display:inline-flex;align-items:center;gap:8px}.klegend i{width:10px;height:10px;border-radius:3px;background:var(--k)}
+.klegend b{color:var(--text)}.klegend small{color:var(--dim)}
+/* signing timeline */
+.sigstrip{display:flex;align-items:flex-end;gap:3px;height:44px;margin-top:10px;padding:6px 8px;border-radius:10px;background:color-mix(in srgb,var(--chip) 55%,transparent);border:1px solid var(--line2)}
+.sigstrip .sb{flex:1;height:55%;border-radius:2px;background:var(--line)}
+.sigstrip .sb.wait{animation:pulse 1.4s infinite}
+.sigstrip .sb.s{background:color-mix(in srgb,#2dd4bf 70%,transparent);height:62%}
+.sigstrip .sb.p{background:#ffd166;height:100%;box-shadow:0 0 8px #ffd16677}
+.sigstrip .sb.m{background:var(--bad);height:100%;box-shadow:0 0 8px color-mix(in srgb,var(--bad) 60%,transparent)}
+.siglegend{display:inline-flex;gap:10px;align-items:center}.siglegend i{display:inline-block;width:4px;height:12px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.siglegend i.s{background:#2dd4bf}.siglegend i.p{background:#ffd166}.siglegend i.m{background:var(--bad)}
+.sigfoot{margin-top:6px}.sigfoot b{color:var(--text)}.sigfoot b.bad{color:var(--bad)}

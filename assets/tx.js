@@ -2,6 +2,7 @@ import { api, rpc } from './net.js';
 import { validators, latestBlock, block } from './data.js';
 import { txHash } from './blocks.js';
 import { $, esc, fmt, ago, card, kv, errBox } from './util.js';
+import { searchTxs, txBadge, kindSummary, feeText, gasText } from './txkinds.js';
 
 const getTx = (c, h) => api(c, `/cosmos/tx/v1beta1/txs/${h}`);
 const typeName = (t) => (t || '').split('.').pop().replace(/^Msg/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
@@ -88,15 +89,7 @@ export function msgTypes(b64) {
 
 // recent transactions: one tx_search on the RPC (fast); REST search or a block scan if the RPC has no index
 async function viaRpc(c, top) {
-  const q = encodeURIComponent(`"tx.height>${Math.max(0, top - 20000)}"`);
-  const j = await rpc(c, `/tx_search?query=${q}&order_by=%22desc%22&per_page=20&page=1`);
-  const txs = j.txs || [];
-  if (!txs.length) return [];
-  const hs = txs.map((t) => +t.height), lo = Math.min(...hs), hi = Math.max(...hs);
-  const times = new Map();
-  if (hi - lo < 20) { try { (await rpc(c, `/blockchain?minHeight=${lo}&maxHeight=${hi}`)).block_metas.forEach((m) => times.set(+m.header.height, m.header.time)); } catch {} }
-  await Promise.all([...new Set(hs)].filter((h) => !times.has(h)).slice(0, 20).map((h) => block(c, h).then((b) => times.set(h, b.header.time)).catch(() => {})));
-  return txs.map((t) => ({ h: +t.height, hash: t.hash.toUpperCase(), time: times.get(+t.height), types: msgTypes(t.tx), code: t.tx_result?.code ?? 0 }));
+  return (await searchTxs(c, `tx.height>${Math.max(0, top - 50000)}`, 50)).list;
 }
 async function viaRest(c) {
   for (const k of ['query', 'events']) {
@@ -119,8 +112,9 @@ async function viaScan(c, top, ctx) {
 
 export async function viewTxs(ctx) {
   const c = ctx.chain;
-  ctx.main.innerHTML = `<div class="head"><div><h1>Transactions</h1><p class="sub">The latest transactions on ${esc(c.name)}, newest first.</p></div></div>
-    ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:24%">Hash</th><th scope="col" style="width:32%">Type</th><th scope="col" style="width:12%">Status</th><th scope="col" style="width:14%" class="r">Height</th><th scope="col" style="width:18%" class="r">Time</th></tr></thead><tbody id="tlist">${'<tr><td colspan="5"><span class="sk" style="width:100%;height:18px"></span></td></tr>'.repeat(6)}</tbody></table></div>`)}
+  ctx.main.innerHTML = `<div class="head"><div><h1>Transactions</h1><p class="sub">The latest transactions on ${esc(c.name)}, newest first, coloured by type.</p></div></div>
+    <div id="tsum"></div>
+    ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:18%">Type</th><th scope="col" style="width:20%">Hash</th><th scope="col" style="width:11%">Status</th><th scope="col" style="width:14%" class="r">Fee</th><th scope="col" style="width:9%" class="r">Gas</th><th scope="col" style="width:13%" class="r">Height</th><th scope="col" style="width:15%" class="r">Time</th></tr></thead><tbody id="tlist">${'<tr><td colspan="7"><span class="sk" style="width:100%;height:18px"></span></td></tr>'.repeat(6)}</tbody></table></div>`)}
     <p class="sub small" id="tnote"></p>`;
   let top;
   try { top = +(await latestBlock(c)).header.height; } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); return; }
@@ -129,10 +123,15 @@ export async function viewTxs(ctx) {
   if (!list?.length) { list = await viaRest(c); how = 'from the REST transaction search'; }
   if (!list?.length) { $('#tnote').textContent = 'Scanning the latest blocks…'; list = await viaScan(c, top, ctx); how = 'from the latest 200 blocks'; }
   if (!ctx.current()) return;
-  if (!list.length) { $('#tlist').innerHTML = '<tr><td colspan="5" class="muted">No transactions found recently.</td></tr>'; return; }
-  $('#tlist').innerHTML = list.map((f) => `<tr><td><a class="m" href="#/${c.id}/tx/${f.hash}">${f.hash.slice(0, 10)}…${f.hash.slice(-6)}</a></td>
-    <td>${esc([...new Set(f.types.map(typeName))].join(', ') || '—')}</td>
-    <td>${f.code === null ? '<span class="muted">—</span>' : f.code === 0 ? '<span class="ok">● Success</span>' : '<span class="bad">● Failed</span>'}</td>
-    <td class="r"><a class="m" href="#/${c.id}/block/${f.h}">${fmt(f.h)}</a></td><td class="r muted"${f.time ? ` data-t="${f.time}"` : ''}>${f.time ? ago(f.time) : '—'}</td></tr>`).join('');
+  if (!list.length) { $('#tlist').innerHTML = '<tr><td colspan="7" class="muted">No transactions found recently.</td></tr>'; return; }
+  $('#tsum').innerHTML = kindSummary(list);
+  $('#tlist').innerHTML = txRows(c, list);
   $('#tnote').textContent = `Loaded ${how}.`;
 }
+
+export const txRows = (c, list) => list.map((f) => `<tr><td>${txBadge(f.types)}</td>
+    <td><a class="m" href="#/${c.id}/tx/${f.hash}">${f.hash.slice(0, 8)}…${f.hash.slice(-6)}</a></td>
+    <td>${f.code === null || f.code === undefined ? '<span class="muted">—</span>' : f.code === 0 ? '<span class="st ok">Success</span>' : '<span class="st bad">Failed</span>'}</td>
+    <td class="r">${f.fee ? feeText(c, f.fee) : '<span class="muted">—</span>'}</td>
+    <td class="r muted">${f.gasUsed ? gasText(f.gasUsed) : '—'}</td>
+    <td class="r"><a class="m" href="#/${c.id}/block/${f.h}">${fmt(f.h)}</a></td><td class="r muted"${f.time ? ` data-t="${f.time}"` : ''}>${f.time ? ago(f.time) : '—'}</td></tr>`).join('');

@@ -1,7 +1,9 @@
 import { api } from './net.js';
 import { validators, params, block, blockTime, latestBlock } from './data.js';
 import { openDelegate } from './delegate.js';
-import { $, esc, fmt, short, pct, dur, card, stat, bar, kv, errBox, avatar, fillAvatars, b64hex } from './util.js';
+import { searchTxs, txBadge, eventAttrs, kindSummary } from './txkinds.js';
+import { txRows } from './tx.js';
+import { $, esc, fmt, ago, short, pct, dur, card, stat, bar, kv, errBox, avatar, fillAvatars, b64hex } from './util.js';
 
 const upColor = (u) => u === null ? 'var(--dim)' : u >= 0.995 ? 'var(--ok)' : u >= 0.97 ? 'var(--warn)' : 'var(--bad)';
 const statusChip = (v) => v.jailed ? '<span class="chip bad">Jailed</span>' : v.status === 'BOND_STATUS_BONDED' ? '<span class="chip">Active</span>' : v.status === 'BOND_STATUS_UNBONDING' ? '<span class="chip warn">Unbonding</span>' : '<span class="chip grey">Inactive</span>';
@@ -93,15 +95,21 @@ export async function viewValidator(ctx, op) {
           <div class="mini"><small>Missed in window</small><b>${v.missed === null ? '—' : fmt(v.missed)} <span class="muted">/ ${fmt(allowed)} allowed</span></b></div>
           <div class="mini"><small>Time left before jail</small><b id="tleft">…</b><small>if it stopped signing now</small></div>
         </div>
-        <div><div class="row sb small muted"><span>Last 50 blocks</span><span><span class="ok">■</span> signed &nbsp;<span class="bad">■</span> missed</span></div>
-        <div class="blocksgrid" id="bgrid" role="img" aria-label="Signatures over the last 50 blocks">${'<span class="cell wait"></span>'.repeat(50)}</div></div></div>`)}
+        <div><div class="row sb small muted"><span>Signing timeline · last 60 blocks</span><span class="siglegend"><i class="s"></i>signed <i class="p"></i>proposed <i class="m"></i>missed</span></div>
+        <div class="sigstrip" id="bgrid" role="img" aria-label="Signatures over the last 60 blocks">${'<span class="sb wait"></span>'.repeat(60)}</div>
+        <div class="row sb small muted sigfoot"><span id="sigold">older</span><span id="sigsum"></span><span>newest</span></div></div></div>`)}
       ${card(`<div class="pad"><h2>Slashing parameters</h2><p class="sub small">Read live from the chain.</p>
         ${kv('Signed blocks window', window ? fmt(window) : '—')}${kv('Min signed per window', s.min_signed_per_window ? pct(minSigned, 0) : '—')}
         ${kv('Downtime jail', s.downtime_jail_duration ? Math.round(parseInt(s.downtime_jail_duration) / 60) + ' min' : '—')}
         ${kv('Downtime slash', s.slash_fraction_downtime ? pct(+s.slash_fraction_downtime) : '—')}${kv('Double-sign slash', s.slash_fraction_double_sign ? pct(+s.slash_fraction_double_sign, 0) + ' + tombstone' : '—')}
         ${v.signing?.jailed_until && new Date(v.signing.jailed_until) > new Date() ? kv('Jailed until', new Date(v.signing.jailed_until).toUTCString()) : ''}
         ${v.signing?.tombstoned ? kv('Tombstoned', '<span class="bad">yes</span>') : ''}</div>`)}
-    </div>`;
+    </div>
+    <div id="vtxsum"></div>
+    ${card(`<div class="pad col"><div class="row sb"><h2>Transactions</h2>
+      <div class="tabs" role="tablist" aria-label="Validator transactions"><button type="button" role="tab" aria-selected="true" data-vt="del">Delegations</button><button type="button" role="tab" aria-selected="false" data-vt="unb">Unbonding</button><button type="button" role="tab" aria-selected="false" data-vt="acc">Validator account</button></div></div>
+      <div class="tw"><table class="t wide"><thead id="vth"></thead><tbody id="vtx"><tr><td class="muted">Loading…</td></tr></tbody></table></div>
+      <p class="sub small" id="vtnote"></p></div>`)}`;
   fillAvatars(ctx.main);
   const dl = $('#deleg'); if (dl) dl.onclick = () => openDelegate(c, v);
   $('#copy-op').onclick = (e) => { navigator.clipboard?.writeText(v.op).then(() => { e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy address'), 1500); }); };
@@ -112,20 +120,66 @@ export async function viewValidator(ctx, op) {
     .then((j) => { if (ctx.current()) $('#dcount').textContent = j.pagination?.total ? fmt(j.pagination.total) : '—'; }).catch(() => ($('#dcount').textContent = '—'));
   if (v.account) api(c, `/cosmos/staking/v1beta1/validators/${v.op}/delegations/${v.account}`)
     .then((j) => { if (ctx.current()) $('#selfb').textContent = `self-bond ${short(+j.delegation_response.balance.amount / 10 ** c.decimals)} ${c.symbol}`; }).catch(() => {});
-  // last 50 blocks: a block's last_commit holds the signatures for the block before it
+  validatorTxs(ctx, c, v);
+  // signing timeline: a block's last_commit holds the signatures for the block before it
   if (v.hex) {
-    const top = +(await latestBlock(c)).header.height;
-    const hs = Array.from({ length: 50 }, (_, i) => top - 50 + i);
-    const cells = $('#bgrid').children;
-    for (let i = 0; i < hs.length; i += 10) {
+    const N = 60, top = +(await latestBlock(c)).header.height;
+    const hs = Array.from({ length: N }, (_, i) => top - N + i);
+    const cells = $('#bgrid').children; let nS = 0, nM = 0, nP = 0;
+    $('#sigold').textContent = '#' + fmt(hs[0]);
+    for (let i = 0; i < hs.length; i += 12) {
       if (!ctx.current()) return;
-      await Promise.all(hs.slice(i, i + 10).map(async (h, j) => {
+      await Promise.all(hs.slice(i, i + 12).map(async (h, j) => {
+        const el = cells[i + j];
         try {
-          const b = await block(c, h + 1);
+          const [b, cur] = await Promise.all([block(c, h + 1), block(c, h)]);
           const signed = (b.last_commit?.signatures || []).some((x) => x.validator_address && b64hex(x.validator_address) === v.hex && x.block_id_flag !== 'BLOCK_ID_FLAG_ABSENT');
-          const el = cells[i + j]; el.className = 'cell ' + (signed ? 'ok' : 'miss'); el.title = `Block ${fmt(h)}: ${signed ? 'signed' : 'missed'}`;
-        } catch { cells[i + j].className = 'cell'; }
+          const prop = cur.header?.proposer_address && b64hex(cur.header.proposer_address) === v.hex;
+          el.className = 'sb ' + (!signed ? 'm' : prop ? 'p' : 's'); signed ? (prop ? nP++ : nS++) : nM++;
+          el.title = `Block ${fmt(h)}: ${signed ? (prop ? 'proposed and signed' : 'signed') : 'missed'}`;
+        } catch { el.className = 'sb'; }
       }));
+      $('#sigsum').innerHTML = `<b>${nS + nP}</b> signed${nP ? ` · <b>${nP}</b> proposed` : ''} · <b class="${nM ? 'bad' : ''}">${nM}</b> missed`;
     }
   }
+}
+
+// --- transactions for one validator: delegations / unbondings to it, and its own account ---
+const coinStr = (c, s) => { const m = String(s || '').match(/^(\d+)(.+)$/); if (!m) return '—'; return m[2] === c.denom ? `${short(Number(m[1]) / 10 ** c.decimals)} ${esc(c.symbol)}` : `${fmt(m[1])} ${esc(m[2].slice(0, 10))}`; };
+function validatorTxs(ctx, c, v) {
+  const cache = {};
+  const heads = {
+    del: '<tr><th scope="col" style="width:16%">Type</th><th scope="col" style="width:30%">Delegator</th><th scope="col" style="width:16%" class="r">Amount</th><th scope="col" style="width:14%">Hash</th><th scope="col" style="width:11%" class="r">Height</th><th scope="col" style="width:13%" class="r">Time</th></tr>',
+    acc: '<tr><th scope="col" style="width:18%">Type</th><th scope="col" style="width:20%">Hash</th><th scope="col" style="width:11%">Status</th><th scope="col" style="width:14%" class="r">Fee</th><th scope="col" style="width:9%" class="r">Gas</th><th scope="col" style="width:13%" class="r">Height</th><th scope="col" style="width:15%" class="r">Time</th></tr>',
+  };
+  const q = { del: `delegate.validator='${v.op}'`, unb: `unbond.validator='${v.op}'`, acc: v.account ? `message.sender='${v.account}'` : null };
+  const ev = { del: 'delegate', unb: 'unbond' };
+  const show = async (tab) => {
+    $('#vth').innerHTML = tab === 'acc' ? heads.acc : heads.del;
+    $('#vtx').innerHTML = '<tr><td colspan="7"><span class="sk" style="width:100%;height:18px"></span></td></tr>';
+    $('#vtnote').textContent = '';
+    if (!q[tab]) { $('#vtx').innerHTML = '<tr><td colspan="7" class="muted">No account address for this validator.</td></tr>'; return; }
+    try {
+      const r = cache[tab] ||= await searchTxs(c, q[tab], 25);
+      if (!ctx.current() || ctx.main.querySelector('[data-vt][aria-selected="true"]')?.dataset.vt !== tab) return;
+      if (!r.list.length) { $('#vtx').innerHTML = `<tr><td colspan="7" class="muted">No ${tab === 'acc' ? 'transactions from this account' : tab === 'del' ? 'delegations' : 'unbondings'} found in the transaction index.</td></tr>`; return; }
+      $('#vtx').innerHTML = tab === 'acc' ? txRows(c, r.list) : r.list.map((t) => {
+        const e = eventAttrs(t.result, ev[tab]).find((x) => x.validator === v.op) || eventAttrs(t.result, ev[tab])[0] || {};
+        const who = e.delegator || eventAttrs(t.result, 'message').map((x) => x.sender).find((x) => x && x.startsWith(c.prefix + '1')) || '';
+        return `<tr><td>${txBadge(t.types)}</td>
+          <td>${who ? `<a class="m" href="#/${c.id}/account/${esc(who)}">${esc(who.slice(0, c.prefix.length + 8))}…${esc(who.slice(-6))}</a>` : '<span class="muted">—</span>'}</td>
+          <td class="r"><b class="${tab === 'unb' ? 'bad' : 'ok'}">${tab === 'unb' ? '−' : '+'}${coinStr(c, e.amount)}</b></td>
+          <td><a class="m" href="#/${c.id}/tx/${t.hash}">${t.hash.slice(0, 8)}…</a></td>
+          <td class="r"><a class="m" href="#/${c.id}/block/${t.h}">${fmt(t.h)}</a></td><td class="r muted"${t.time ? ` data-t="${t.time}"` : ''}>${t.time ? ago(t.time) : '—'}</td></tr>`;
+      }).join('');
+      $('#vtnote').textContent = `${fmt(r.total)} in total · showing the latest ${r.list.length}.`;
+    } catch {
+      if (ctx.current()) $('#vtx').innerHTML = '<tr><td colspan="7" class="muted">The endpoint in use has no transaction index for this search. Try another endpoint on the Endpoints page.</td></tr>';
+    }
+  };
+  ctx.main.querySelectorAll('[data-vt]').forEach((b) => b.onclick = () => {
+    ctx.main.querySelectorAll('[data-vt]').forEach((x) => x.setAttribute('aria-selected', x === b)); show(b.dataset.vt);
+  });
+  show('del');
+  if (q.acc) searchTxs(c, q.acc, 25).then((r) => { cache.acc ||= r; if (ctx.current() && r.list.length) $('#vtxsum').innerHTML = kindSummary(r.list, 'Validator account activity'); }).catch(() => {});
 }
