@@ -34,7 +34,8 @@ const htmlErr = (h) => Object.assign(new Error(h.replace(/<[^>]+>/g, '')), { htm
 export const errHtml = (e) => e?.html || esc(e?.message || e);
 export async function connectKeplr(c) {
   if (!window.keplr) throw htmlErr('Keplr was not found in this browser. Install the Keplr extension from <a href="https://www.keplr.app" target="_blank" rel="noopener">keplr.app</a> and reload, or on a phone open this page inside the Keplr app browser.');
-  const ep = health(c).best || c.endpoints[0];
+  // Keplr keeps this RPC/REST for the chain, so suggest only our own endpoints, never a third party's
+  const ep = c.endpoints.find((e) => e.ours && e.rpc && e.api) || health(c).best || c.endpoints[0];
   await window.keplr.experimentalSuggestChain(keplrConfig(c, ep));
   await window.keplr.enable(c.chainId);
   const key = await window.keplr.getKey(c.chainId);
