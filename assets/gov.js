@@ -5,10 +5,10 @@ import { $, esc, fmt, card, kv, errBox, dur } from './util.js';
 
 const STATUS = { PROPOSAL_STATUS_VOTING_PERIOD: ['Voting', 'blue'], PROPOSAL_STATUS_PASSED: ['Passed', ''], PROPOSAL_STATUS_REJECTED: ['Rejected', 'bad'], PROPOSAL_STATUS_FAILED: ['Failed', 'bad'], PROPOSAL_STATUS_DEPOSIT_PERIOD: ['Deposit', 'warn'] };
 const chipFor = (s) => { const [t, k] = STATUS[s] || [s.replace('PROPOSAL_STATUS_', ''), 'grey']; return `<span class="chip ${k}">${esc(t)}</span>`; };
-const OPT = { VOTE_OPTION_YES: 'Yes', VOTE_OPTION_NO: 'No', VOTE_OPTION_ABSTAIN: 'Abstain', VOTE_OPTION_NO_WITH_VETO: 'No with veto' };
+export const OPT = { VOTE_OPTION_YES: 'Yes', VOTE_OPTION_NO: 'No', VOTE_OPTION_ABSTAIN: 'Abstain', VOTE_OPTION_NO_WITH_VETO: 'No with veto' };
 
 // works with gov v1 (SDK 0.46+) and falls back to v1beta1
-async function proposals(c) {
+export async function proposals(c) {
   try { const j = await api(c, '/cosmos/gov/v1/proposals?pagination.limit=30&pagination.reverse=true'); return j.proposals.map((p) => norm(p, 'v1')); }
   catch { const j = await api(c, '/cosmos/gov/v1beta1/proposals?pagination.limit=30&pagination.reverse=true'); return j.proposals.map((p) => norm(p, 'v1beta1')); }
 }

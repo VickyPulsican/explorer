@@ -4,6 +4,7 @@ import { openDelegate } from './delegate.js';
 import { searchTxs, txBadge, eventAttrs, kindSummary } from './txkinds.js';
 import { txRows } from './tx.js';
 import { market } from './overview-extra.js';
+import { proposals, OPT } from './gov.js';
 import { $, esc, fmt, ago, short, pct, dur, card, stat, bar, kv, errBox, avatar, fillAvatars, b64hex } from './util.js';
 
 const upColor = (u) => u === null ? 'var(--dim)' : u >= 0.995 ? 'var(--ok)' : u >= 0.97 ? 'var(--warn)' : 'var(--bad)';
@@ -104,7 +105,7 @@ export async function viewValidator(ctx, op) {
       <div class="ssbar" id="ssbar"><span class="own" style="flex:0"></span><span class="oth" style="flex:1"></span></div>
       <div class="sslegend"><span class="own"><i></i>Own stake (self-bond) <b id="ssown"><span class="sk"></span></b></span><span class="oth"><i></i>Delegated by others <b id="ssoth"><span class="sk"></span></b></span></div></div>`)}
     <div class="grid2">
-      ${card(`<div class="pad col"><div class="row sb"><h2>Validator health</h2><span id="hchip"></span></div>
+      <div class="col gcol">${card(`<div class="pad col"><div class="row sb"><h2>Validator health</h2><span id="hchip"></span></div>
         <div class="grid-mini">
           <div class="mini"><small>Missed in window</small><b>${v.missed === null ? '—' : fmt(v.missed)} <span class="muted">/ ${fmt(allowed)} allowed</span></b></div>
           <div class="mini"><small>Time left before jail</small><b id="tleft">…</b><small>if it stopped signing now</small></div>
@@ -112,6 +113,11 @@ export async function viewValidator(ctx, op) {
         <div><div class="row sb small muted"><span>Signing timeline · last 60 blocks</span><span class="siglegend"><i class="s"></i>signed <i class="p"></i>proposed <i class="m"></i>missed</span></div>
         <div class="sigstrip" id="bgrid" role="img" aria-label="Signatures over the last 60 blocks">${'<span class="sb wait"></span>'.repeat(60)}</div>
         <div class="row sb small muted sigfoot"><span id="sigold">older</span><span id="sigsum"></span><span>newest</span></div></div></div>`)}
+      ${card(`<div class="pad col calcbox"><div class="row sb"><h2>Staking calculator</h2><span class="chip" id="aprchip">APR …</span></div>
+        <div class="calcrow"><label class="calcin"><span class="sr">Amount</span><input id="calcamt" class="inp" type="number" min="0" step="any" inputmode="decimal" value="1000"><em>${esc(c.symbol)}</em></label>
+        <div class="calc" id="calcout"></div></div>
+        ${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri calcdel" id="deleg2">Delegate with Keplr</button>' : ''}</div>`)}</div>
+      <div class="col gcol">
       ${card(`<div class="pad col"><h2>Economics &amp; rewards</h2>
         <div class="econ">
           ${kv('Commission rate', pct(v.rate, v.rate * 100 % 1 ? 2 : 0))}
@@ -127,6 +133,7 @@ export async function viewValidator(ctx, op) {
         <p class="small muted slashline">Jail after ${allowed ? fmt(allowed) : '—'} missed of ${window ? fmt(window) : '—'} blocks · jail ${s.downtime_jail_duration ? Math.round(parseInt(s.downtime_jail_duration) / 60) + ' min' : '—'} · downtime slash ${s.slash_fraction_downtime ? pct(+s.slash_fraction_downtime) : '—'} · double-sign ${s.slash_fraction_double_sign ? pct(+s.slash_fraction_double_sign, 0) + ' + tombstone' : '—'}</p>
         ${v.signing?.jailed_until && new Date(v.signing.jailed_until) > new Date() ? kv('Jailed until', new Date(v.signing.jailed_until).toUTCString()) : ''}
         ${v.signing?.tombstoned ? kv('Tombstoned', '<span class="bad">yes</span>') : ''}</div>`)}
+</div>
     </div>
     <div id="vtxsum"></div>
     ${card(`<div class="pad col"><div class="row sb"><h2>Transactions</h2>
@@ -151,6 +158,8 @@ export async function viewValidator(ctx, op) {
   }).catch(() => {});
   validatorTxs(ctx, c, v);
   rewards(ctx, c, v);
+  calculator(ctx, c, v);
+  const d2 = $('#deleg2'); if (d2) d2.onclick = () => openDelegate(c, v);
   // signing timeline: a block's last_commit holds the signatures for the block before it
   if (v.hex) {
     const N = 60, top = +(await latestBlock(c)).header.height;
@@ -186,6 +195,66 @@ async function rewards(ctx, c, v) {
   const amt = (n) => n === null ? '—' : `${n >= 1000 ? short(n) : fmt(n, n < 1 ? 6 : 4)} ${esc(c.symbol)}`;
   const usd = (n) => n === null || !px ? '' : '≈ $' + fmt(n * px, 2);
   set('rcomm', amt(cm)); set('rcommu', usd(cm)); set('rout', amt(out)); set('routu', usd(out));
+}
+
+// --- governance: how this validator voted on recent proposals ---
+const OPTNUM = { 1: 'VOTE_OPTION_YES', 2: 'VOTE_OPTION_ABSTAIN', 3: 'VOTE_OPTION_NO', 4: 'VOTE_OPTION_NO_WITH_VETO' };
+const optOf = (raw) => {
+  if (!raw) return null;
+  const m = String(raw).match(/VOTE_OPTION_[A-Z_]+/); if (m) return m[0];
+  try { const j = JSON.parse(raw); const o = Array.isArray(j) ? j[0]?.option : j.option; return OPTNUM[o] || null; } catch {}
+  const n = String(raw).match(/option[":\s]*(\d)/); return n ? OPTNUM[n[1]] : null;
+};
+const OPTCLS = { VOTE_OPTION_YES: 'yes', VOTE_OPTION_NO: 'no', VOTE_OPTION_NO_WITH_VETO: 'veto', VOTE_OPTION_ABSTAIN: 'abs' };
+async function govParticipation(ctx, c, v) {
+  const set = (id, h) => { const el = $('#' + id); if (el && ctx.current()) el.innerHTML = h; };
+  if (!v.account) { set('gvlist', '<span class="muted small">No account address for this validator.</span>'); set('gvsum', '—'); return; }
+  let ps;
+  try { ps = (await proposals(c)).filter((p) => p.status !== 'PROPOSAL_STATUS_DEPOSIT_PERIOD').slice(0, 10); } catch { set('gvlist', '<span class="muted small">Proposals could not be loaded.</span>'); set('gvsum', '—'); return; }
+  if (!ps.length) { set('gvlist', '<span class="muted small">No proposals on this chain yet.</span>'); set('gvsum', '—'); return; }
+  const votes = new Map(); let indexed = true;
+  const acts = ['/cosmos.gov.v1beta1.MsgVote', '/cosmos.gov.v1.MsgVote', '/cosmos.gov.v1beta1.MsgVoteWeighted', '/cosmos.gov.v1.MsgVoteWeighted'];
+  const rs = await Promise.all(acts.map((a) => searchTxs(c, `message.sender='${v.account}' AND message.action='${a}'`, 50).catch(() => null)));
+  if (rs.every((r) => r === null)) indexed = false;
+  rs.filter(Boolean).forEach((r) => r.list.forEach((t) => {
+    if (t.code !== 0) return;
+    eventAttrs(t.result, 'proposal_vote').forEach((e) => { const o = optOf(e.option); if (e.proposal_id && o && !votes.has(String(e.proposal_id))) votes.set(String(e.proposal_id), { o, h: t.h, hash: t.hash }); });
+  }));
+  // proposals still voting: ask the gov module directly (votes are kept until the end)
+  await Promise.all(ps.filter((p) => p.status === 'PROPOSAL_STATUS_VOTING_PERIOD' && !votes.has(String(p.id))).map(async (p) => {
+    try { const j = await api(c, `/cosmos/gov/${p.v}/proposals/${p.id}/votes/${v.account}`); const o = j.vote.options?.[0]?.option || j.vote.option; if (o) votes.set(String(p.id), { o: OPTNUM[o] || o }); } catch {}
+  }));
+  const ended = ps.filter((p) => p.status !== 'PROPOSAL_STATUS_VOTING_PERIOD');
+  const voted = ps.filter((p) => votes.has(String(p.id))).length;
+  const votedEnded = ended.filter((p) => votes.has(String(p.id))).length;
+  set('gvsum', `${voted} of ${ps.length} voted`);
+  const chip = $('#gvsum'); if (chip) chip.className = 'chip ' + (ended.length && votedEnded / ended.length >= 0.8 ? '' : ended.length && votedEnded / ended.length >= 0.5 ? 'warn' : 'bad');
+  set('gvlist', ps.map((p) => {
+    const x = votes.get(String(p.id)), live = p.status === 'PROPOSAL_STATUS_VOTING_PERIOD';
+    const badge = x ? `<span class="vote ${OPTCLS[x.o] || ''}">${esc(OPT[x.o] || x.o)}</span>` : live ? '<span class="vote wait">Not yet</span>' : '<span class="vote none">Did not vote</span>';
+    return `<a class="gvrow" href="${x?.hash ? `#/${c.id}/tx/${x.hash}` : `#/${c.id}/proposal/${p.id}`}"><span class="gvid">#${esc(p.id)}</span><span class="gvt">${esc(p.title)}</span>${badge}</a>`;
+  }).join(''));
+  set('gvnote', indexed ? 'Votes read from the chain\'s transaction index; open proposals from the governance module.' : 'The endpoint in use has no transaction index, so only votes on open proposals are shown.');
+}
+
+// --- staking calculator: chain APR × (1 − commission) ---
+async function calculator(ctx, c, v) {
+  const get = (p) => api(c, p).catch(() => null);
+  const [pr, ap, mi, dist, px] = await Promise.all([params(c).catch(() => ({})), get('/cosmos/mint/v1beta1/annual_provisions'), get('/cosmos/mint/v1beta1/inflation'), get('/cosmos/distribution/v1beta1/params'), c.coingecko ? market(c.coingecko).then((m) => m.current_price).catch(() => null) : null]);
+  if (!ctx.current()) return;
+  const tax = parseFloat(dist?.params?.community_tax || 0);
+  let provisions = ap ? parseFloat(ap.annual_provisions) / 10 ** c.decimals : null;
+  if (!provisions && mi && pr.supply) provisions = parseFloat(mi.inflation) * pr.supply;
+  const chainApr = provisions && pr.bonded ? provisions * (1 - tax) / pr.bonded : null;
+  const apr = chainApr === null ? null : chainApr * (1 - v.rate);
+  const chip = $('#aprchip'); if (chip) chip.textContent = apr === null ? 'APR n/a' : `APR ${pct(apr, 2)}`;
+  const out = () => {
+    const a = parseFloat($('#calcamt').value) || 0, el = $('#calcout'); if (!el) return;
+    if (apr === null) { el.innerHTML = '<span class="muted small">APR cannot be estimated on this chain.</span>'; return; }
+    const y = a * apr, row = (l, n) => `<div><small>${l}</small><b>${n >= 1000 ? short(n) : fmt(n, n < 1 ? 4 : 2)}</b>${px ? `<i>$${fmt(n * px, 2)}</i>` : ''}</div>`;
+    el.innerHTML = row('Day', y / 365) + row('Month', y / 12) + row('Year', y);
+  };
+  $('#calcamt').oninput = out; out();
 }
 
 // --- transactions for one validator: delegations / unbondings to it, and its own account ---
