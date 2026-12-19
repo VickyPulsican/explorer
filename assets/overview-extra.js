@@ -15,7 +15,7 @@ export const linksRow = (c) => Object.entries(c.links || {}).map(([k, u]) => `<a
 
 /* ---------- market (CoinGecko, cached 2 min per chain) ---------- */
 const mcache = new Map();
-async function market(id) {
+export async function market(id) {
   const c = mcache.get(id); if (c && Date.now() - c.at < 120000) return c.j;
   const r = await fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${id}&sparkline=true&price_change_percentage=24h,7d,30d`);
   if (!r.ok) throw new Error('HTTP ' + r.status);

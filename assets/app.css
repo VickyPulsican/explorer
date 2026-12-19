@@ -516,3 +516,12 @@ small.warn,p.warn{color:var(--warn)}
 .ucell .uh i{font-style:normal;font-weight:700;font-size:12.5px}.ucell .uh i.ok{color:var(--ok)}.ucell .uh i.bad{color:var(--bad)}
 .ucell .av.sm{width:22px;height:22px;font-size:9px}
 .sigstrip.ustrip{flex-direction:row;align-items:flex-end;height:30px;margin-top:0;padding:4px 6px;gap:2px}
+/* validator economics */
+.econ .kv:first-child{border-top:0}
+.rew{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+.rewbox{display:flex;flex-direction:column;gap:3px;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--chip) 50%,transparent);border:1px solid var(--line2)}
+.rewbox small{color:var(--dim);font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
+.rewbox b{font-family:var(--display,inherit);font-size:20px}
+.rewbox i{font-style:normal;color:var(--ok);font-weight:600;font-size:13px;min-height:1em}
+.slashline{margin:2px 0 0;line-height:1.6}
+@media (max-width:600px){.rew{grid-template-columns:1fr}}

@@ -3,6 +3,7 @@ import { validators, params, block, blockTime, latestBlock } from './data.js';
 import { openDelegate } from './delegate.js';
 import { searchTxs, txBadge, eventAttrs, kindSummary } from './txkinds.js';
 import { txRows } from './tx.js';
+import { market } from './overview-extra.js';
 import { $, esc, fmt, ago, short, pct, dur, card, stat, bar, kv, errBox, avatar, fillAvatars, b64hex } from './util.js';
 
 const upColor = (u) => u === null ? 'var(--dim)' : u >= 0.995 ? 'var(--ok)' : u >= 0.97 ? 'var(--warn)' : 'var(--bad)';
@@ -98,10 +99,19 @@ export async function viewValidator(ctx, op) {
         <div><div class="row sb small muted"><span>Signing timeline · last 60 blocks</span><span class="siglegend"><i class="s"></i>signed <i class="p"></i>proposed <i class="m"></i>missed</span></div>
         <div class="sigstrip" id="bgrid" role="img" aria-label="Signatures over the last 60 blocks">${'<span class="sb wait"></span>'.repeat(60)}</div>
         <div class="row sb small muted sigfoot"><span id="sigold">older</span><span id="sigsum"></span><span>newest</span></div></div></div>`)}
-      ${card(`<div class="pad"><h2>Slashing parameters</h2><p class="sub small">Read live from the chain.</p>
-        ${kv('Signed blocks window', window ? fmt(window) : '—')}${kv('Min signed per window', s.min_signed_per_window ? pct(minSigned, 0) : '—')}
-        ${kv('Downtime jail', s.downtime_jail_duration ? Math.round(parseInt(s.downtime_jail_duration) / 60) + ' min' : '—')}
-        ${kv('Downtime slash', s.slash_fraction_downtime ? pct(+s.slash_fraction_downtime) : '—')}${kv('Double-sign slash', s.slash_fraction_double_sign ? pct(+s.slash_fraction_double_sign, 0) + ' + tombstone' : '—')}
+      ${card(`<div class="pad col"><h2>Economics &amp; rewards</h2>
+        <div class="econ">
+          ${kv('Commission rate', pct(v.rate, v.rate * 100 % 1 ? 2 : 0))}
+          ${kv('Max commission', pct(v.maxRate, 0))}
+          ${kv('Max daily change', pct(v.maxChange, v.maxChange * 100 % 1 ? 2 : 0))}
+          ${kv('Commission updated', v.rateUpdated && !v.rateUpdated.startsWith('1970') ? new Date(v.rateUpdated).toUTCString().replace(' GMT', ' UTC') : '—')}
+          ${kv('Min self-delegation', minSelfText(c, v.minSelf))}
+        </div>
+        <div class="rew">
+          <div class="rewbox"><small>Validator commission</small><b id="rcomm"><span class="sk"></span></b><i id="rcommu"></i><span class="muted small">earned, not yet withdrawn</span></div>
+          <div class="rewbox"><small>Outstanding rewards</small><b id="rout"><span class="sk"></span></b><i id="routu"></i><span class="muted small">all delegators, not yet withdrawn</span></div>
+        </div>
+        <p class="small muted slashline">Jail after ${allowed ? fmt(allowed) : '—'} missed of ${window ? fmt(window) : '—'} blocks · jail ${s.downtime_jail_duration ? Math.round(parseInt(s.downtime_jail_duration) / 60) + ' min' : '—'} · downtime slash ${s.slash_fraction_downtime ? pct(+s.slash_fraction_downtime) : '—'} · double-sign ${s.slash_fraction_double_sign ? pct(+s.slash_fraction_double_sign, 0) + ' + tombstone' : '—'}</p>
         ${v.signing?.jailed_until && new Date(v.signing.jailed_until) > new Date() ? kv('Jailed until', new Date(v.signing.jailed_until).toUTCString()) : ''}
         ${v.signing?.tombstoned ? kv('Tombstoned', '<span class="bad">yes</span>') : ''}</div>`)}
     </div>
@@ -121,6 +131,7 @@ export async function viewValidator(ctx, op) {
   if (v.account) api(c, `/cosmos/staking/v1beta1/validators/${v.op}/delegations/${v.account}`)
     .then((j) => { if (ctx.current()) $('#selfb').textContent = `self-bond ${short(+j.delegation_response.balance.amount / 10 ** c.decimals)} ${c.symbol}`; }).catch(() => {});
   validatorTxs(ctx, c, v);
+  rewards(ctx, c, v);
   // signing timeline: a block's last_commit holds the signatures for the block before it
   if (v.hex) {
     const N = 60, top = +(await latestBlock(c)).header.height;
@@ -142,6 +153,20 @@ export async function viewValidator(ctx, op) {
       $('#sigsum').innerHTML = `<b>${nS + nP}</b> signed${nP ? ` · <b>${nP}</b> proposed` : ''} · <b class="${nM ? 'bad' : ''}">${nM}</b> missed`;
     }
   }
+}
+
+const minSelfText = (c, raw) => { const n = Number(raw || 0) / 10 ** c.decimals; return n >= 0.0001 ? `${fmt(n, n < 1 ? 4 : 2)} ${esc(c.symbol)}` : `${fmt(raw)} ${esc(c.denom)}`; };
+const decSum = (c, arr) => (arr || []).filter((x) => x.denom === c.denom).reduce((a, x) => a + parseFloat(x.amount) / 10 ** c.decimals, 0);
+async function rewards(ctx, c, v) {
+  const set = (id, html) => { const el = $('#' + id); if (el && ctx.current()) el.innerHTML = html; };
+  const [cm, out, px] = await Promise.all([
+    api(c, `/cosmos/distribution/v1beta1/validators/${v.op}/commission`).then((j) => decSum(c, j.commission?.commission)).catch(() => null),
+    api(c, `/cosmos/distribution/v1beta1/validators/${v.op}/outstanding_rewards`).then((j) => decSum(c, j.rewards?.rewards)).catch(() => null),
+    c.coingecko ? market(c.coingecko).then((m) => m.current_price).catch(() => null) : null,
+  ]);
+  const amt = (n) => n === null ? '—' : `${n >= 1000 ? short(n) : fmt(n, n < 1 ? 6 : 4)} ${esc(c.symbol)}`;
+  const usd = (n) => n === null || !px ? '' : '≈ $' + fmt(n * px, 2);
+  set('rcomm', amt(cm)); set('rcommu', usd(cm)); set('rout', amt(out)); set('routu', usd(out));
 }
 
 // --- transactions for one validator: delegations / unbondings to it, and its own account ---

@@ -44,7 +44,7 @@ export const validators = (c) => memo(c.id + ':vals', 120000, async () => {
       op: v.operator_address, moniker: v.description.moniker || '(no name)', identity: v.description.identity, website: v.description.website,
       details: v.description.details, status: v.status, jailed: v.jailed, tokens: amount(c, v.tokens),
       rate: parseFloat(v.commission.commission_rates.rate), maxRate: parseFloat(v.commission.commission_rates.max_rate),
-      maxChange: parseFloat(v.commission.commission_rates.max_change_rate), minSelf: v.min_self_delegation,
+      maxChange: parseFloat(v.commission.commission_rates.max_change_rate), minSelf: v.min_self_delegation, rateUpdated: v.commission.update_time, shares: v.delegator_shares,
       hex, valcons, missed, signing: s, uptime: window && missed !== null ? 1 - missed / window : null,
       account: (() => { try { return swap(v.operator_address, c.prefix); } catch { return null; } })(),
     };
