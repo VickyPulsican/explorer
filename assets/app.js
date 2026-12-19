@@ -9,6 +9,7 @@ import { viewAccount } from './account.js';
 import { viewGov, viewProposal } from './gov.js';
 import { viewUpgrades } from './upgrades.js';
 import { viewHome } from './home.js';
+import { openDelegate, connectKeplr, walletOf, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 
 const PAGES = [
@@ -52,10 +53,38 @@ function renderShell() {
   const del = $('#delegate-link');
   del.hidden = !c.ourValoper;
   del.href = c.ourValoper ? `#/${c.id}/validator/${c.ourValoper}` : `#/${c.id}/validators`;
+  del.onclick = async (e) => {
+    if (!c.keplr || !c.ourValoper) return;
+    e.preventDefault();
+    location.hash = `#/${c.id}/validator/${c.ourValoper}`;
+    try { const v = (await validators(c)).all.find((x) => x.op === c.ourValoper); if (v) openDelegate(c, v); } catch {}
+  };
+  renderWallet();
+  if (c.keplr) autoReconnect(c);
   document.body.classList.toggle('is-home', route.page === 'home');
   if (route.page !== 'home') document.title = `${PAGES.find(([k]) => k === route.page)[1]} · ${c.name} · Vicky_Pulsican Explorer`;
   renderPill();
 }
+
+function renderWallet() {
+  const c = route.chain, b = $('#wallet-btn'); if (!b) return;
+  b.hidden = !c.keplr || route.page === 'home';
+  const k = walletOf(c);
+  b.classList.toggle('on', !!k);
+  b.innerHTML = k ? `<span class="dot live"></span>${esc(k.bech32Address.slice(0, c.prefix.length + 5))}…${esc(k.bech32Address.slice(-4))}` : `${icon("M3 7h18v12H3zM3 7l2-3h12l2 3M16 13h2", 16)}<span class="wl-t">Connect wallet</span>`;
+  b.title = k ? `${k.name || 'Keplr'} · ${k.bech32Address} (click to disconnect)` : 'Connect Keplr to delegate';
+}
+onWallet(() => renderWallet());
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('#wallet-btn'); if (!b) return;
+  const c = route.chain;
+  if (walletOf(c)) { disconnect(c); return; }
+  try { await connectKeplr(c); } catch (err) {
+    const d = document.createElement('dialog'); d.className = 'modal';
+    d.innerHTML = `<form method="dialog" class="col"><div class="row sb"><h2>Connect wallet</h2><button class="icon-btn" value="x" aria-label="Close">✕</button></div><p class="small">${errHtml(err)}</p></form>`;
+    document.body.appendChild(d); d.addEventListener('close', () => d.remove()); d.showModal();
+  }
+});
 
 async function renderStatus() {
   const c = route.chain, h = health(c), el = $('#net-status'); if (!el) return;

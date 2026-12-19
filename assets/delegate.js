@@ -24,6 +24,31 @@ function keplrConfig(c, ep) {
   };
 }
 
+// --- wallet connection (shared by the top-bar button and the delegate dialog) ---
+const wallets = {};
+const subs = new Set();
+export const walletOf = (c) => wallets[c.id] || null;
+export const onWallet = (f) => subs.add(f);
+const htmlErr = (h) => Object.assign(new Error(h.replace(/<[^>]+>/g, '')), { html: h });
+export const errHtml = (e) => e?.html || esc(e?.message || e);
+export async function connectKeplr(c) {
+  if (!window.keplr) throw htmlErr('Keplr was not found in this browser. Install the Keplr extension from <a href="https://www.keplr.app" target="_blank" rel="noopener">keplr.app</a> and reload, or on a phone open this page inside the Keplr app browser.');
+  const ep = health(c).best || c.endpoints[0];
+  await window.keplr.experimentalSuggestChain(keplrConfig(c, ep));
+  await window.keplr.enable(c.chainId);
+  const key = await window.keplr.getKey(c.chainId);
+  if (key.isNanoLedger) throw htmlErr('Ledger accounts are not supported here yet. Use a normal Keplr account, or delegate from the Keplr dashboard.');
+  wallets[c.id] = key;
+  try { sessionStorage.setItem('vp-wallet:' + c.id, '1'); } catch {}
+  subs.forEach((f) => f(c, key));
+  return key;
+}
+export function disconnect(c) { delete wallets[c.id]; try { sessionStorage.removeItem('vp-wallet:' + c.id); } catch {} subs.forEach((f) => f(c, null)); }
+export function autoReconnect(c) {
+  let was = false; try { was = sessionStorage.getItem('vp-wallet:' + c.id) === '1'; } catch {}
+  if (was && !wallets[c.id] && window.keplr) connectKeplr(c).catch(() => {});
+}
+
 export function openDelegate(c, v) {
   const dlg = document.createElement('dialog');
   dlg.className = 'modal';
@@ -43,21 +68,19 @@ export function openDelegate(c, v) {
   const gas = 300000, feeAmt = Math.ceil(gas * c.keplr.gas.average);
   dlg.querySelector('#dfee').textContent = `Network fee: ${fmt(feeAmt / 10 ** c.decimals, 6)} ${c.symbol} (gas ${fmt(gas)} × ${c.keplr.gas.average} ${c.denom})`;
   let key = null;
-  dlg.querySelector('#dconn').onclick = async () => {
-    if (!window.keplr) { msg('Keplr is not installed in this browser. Get it from <a href="https://www.keplr.app" target="_blank" rel="noopener">keplr.app</a>, then reload this page.', 'warn'); return; }
-    try {
-      const ep = health(c).best || c.endpoints[0];
-      await window.keplr.experimentalSuggestChain(keplrConfig(c, ep));
-      await window.keplr.enable(c.chainId);
-      key = await window.keplr.getKey(c.chainId);
-      if (key.isNanoLedger) { msg('Ledger accounts are not supported here yet. Use Keplr with a normal account, or delegate from the Keplr dashboard.', 'warn'); key = null; return; }
-      const bal = await api(c, `/cosmos/bank/v1beta1/balances/${key.bech32Address}/by_denom?denom=${c.denom}`).catch(() => null);
-      dlg.querySelector('#dwal').textContent = key.bech32Address;
-      dlg.querySelector('#dbal').textContent = bal ? `Available: ${fmt(Number(bal.balance.amount) / 10 ** c.decimals, 4)} ${c.symbol}` : '';
-      dlg.querySelector('#dgo').disabled = false;
-      msg('');
-    } catch (e) { msg('Keplr: ' + esc(e.message || e), 'bad'); }
+  const show = async (k) => {
+    key = k;
+    const bal = await api(c, `/cosmos/bank/v1beta1/balances/${key.bech32Address}/by_denom?denom=${c.denom}`).catch(() => null);
+    dlg.querySelector('#dwal').textContent = key.bech32Address;
+    dlg.querySelector('#dbal').textContent = bal?.balance ? `Available: ${fmt(Number(bal.balance.amount) / 10 ** c.decimals, 4)} ${c.symbol}` : '';
+    dlg.querySelector('#dgo').disabled = false;
+    dlg.querySelector('#dconn').textContent = 'Connected';
+    msg('');
   };
+  dlg.querySelector('#dconn').onclick = async () => {
+    try { await show(await connectKeplr(c)); } catch (e) { key = null; msg(errHtml(e), 'warn'); }
+  };
+  if (wallets[c.id]) show(wallets[c.id]);
   dlg.querySelector('#dgo').onclick = async () => {
     const amt = parseFloat(dlg.querySelector('#damt').value);
     if (!key || !(amt > 0)) { msg('Enter an amount above 0.', 'warn'); return; }
