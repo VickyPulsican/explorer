@@ -13,6 +13,9 @@ import { viewHome } from './home.js';
 import { openDelegate, connectKeplr, walletOf, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 
+// logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
+document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
+
 const PAGES = [
   ['overview', 'Overview', 'M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z'],
   ['blocks', 'Blocks', 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12'],
@@ -41,7 +44,7 @@ function parse() {
 
 /* ---------- shell ---------- */
 // chain logo from the website; the coloured letters stay underneath if the picture cannot load
-const badge = (x, cls = '') => `<span class="chain-badge ${cls}" style="background:${x.color}">${x.short}${x.logo ? `<img src="${x.logo}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+const badge = (x, cls = '') => `<span class="chain-badge ${cls}" style="background:${x.color}">${x.short}${x.logo ? `<img src="${x.logo}" alt="" loading="lazy" data-fallback>` : ''}</span>`;
 function renderShell() {
   const c = route.chain;
   document.documentElement.style.setProperty('--chain', c.color);
