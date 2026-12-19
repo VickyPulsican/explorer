@@ -42,7 +42,7 @@ export async function viewValidators(ctx) {
       <th scope="col" style="width:10%" class="r">Commission</th><th scope="col" style="width:18%">Uptime</th><th scope="col" style="width:10%" class="r"></th></tr></thead><tbody>
       ${rows.map((v, i) => `<tr class="${ours(v) ? 'mine' : ''}${warn(v) ? ' over' : ''}">
         <td class="muted">${v.rank || i + 1}</td>
-        <td><a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}<span class="stack"><b>${esc(v.moniker)}</b>${ours(v) ? '<small class="ok">Our validator · GL1Infra</small>' : ''}</span></a></td>
+        <td><a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}<span class="stack"><b>${esc(ours(v) && c.ourName ? c.ourName : v.moniker)}</b>${ours(v) ? '<small class="ok">Our validator</small>' : ''}</span></a></td>
         <td><span class="stack"><span>${short(v.tokens)} ${c.symbol}</span>${warn(v) ? `<small class="warn">⚠ ${pct(v.share)}</small>` : `<small class="muted">${tab === 'active' ? pct(v.share) : '&nbsp;'}</small>`}</span></td>
         <td>${tab === 'active' ? `<span class="stack"><small class="muted">${pct(v.cum, 1)}</small>${bar(v.cum * 100, 'var(--line)')}</span>` : statusChip(v)}</td>
         <td class="r">${pct(v.rate, v.rate * 100 % 1 ? 1 : 0)}</td>
@@ -75,7 +75,7 @@ export async function viewValidator(ctx, op) {
   const web = v.website && safeUrl(v.website);
   ctx.main.innerHTML = `
     <section class="card vhead">${avatar(v.moniker, v.identity, 'xl')}
-      <div class="grow"><div class="row"><h1>${esc(v.moniker)}</h1>${statusChip(v)}${v.op === c.ourValoper ? '<span class="chip">Our validator · GL1Infra</span>' : ''}</div>
+      <div class="grow"><div class="row"><h1>${esc(v.op === c.ourValoper && c.ourName ? c.ourName : v.moniker)}</h1>${statusChip(v)}${v.op === c.ourValoper ? '<span class="chip">Our validator</span>' : ''}</div>
         <span class="m muted wrap">${esc(v.op)}</span>
         <span class="muted">${web ? `<a href="${esc(web)}" target="_blank" rel="noopener nofollow">${esc(new URL(web).host)}</a>` : ''}${web && v.details ? ' · ' : ''}${esc(v.details || '')}</span></div>
       <div class="row"><button type="button" class="btn" id="copy-op">Copy address</button>${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri" id="deleg">Delegate with Keplr</button>' : ''}</div>

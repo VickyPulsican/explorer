@@ -28,6 +28,7 @@ export const CHAINS = [
     guide: 'https://vickypulsican.com/guide.html?g=genesisl1-validator',
     about: 'GenesisL1 is a public, EVM-compatible Layer 1 for verifiable data, machine-learning models and digital assets. L1 is its native coin for gas, staking and governance.',
     ourValoper: 'genesisvaloper1hvan9p4ghg6xz26ksgw9vkhghkvxfq0shh60n2',
+    ourName: 'Vicky_Pulsican | GL1Infra',   // shown instead of the on-chain moniker for our validator
     binary: 'genesisd', home: '$HOME/.genesisd', service: 'genesisd',
     // GenesisL1's REST block endpoints do not answer reliably, so blocks and heights come from CometBFT RPC
     blocksVia: 'rpc',
