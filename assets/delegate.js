@@ -21,6 +21,7 @@ function keplrConfig(c, ep) {
     bip44: { coinType: c.keplr.coinType },
     bech32Config: { bech32PrefixAccAddr: p, bech32PrefixAccPub: p + 'pub', bech32PrefixValAddr: p + 'valoper', bech32PrefixValPub: p + 'valoperpub', bech32PrefixConsAddr: p + 'valcons', bech32PrefixConsPub: p + 'valconspub' },
     currencies: [cur], feeCurrencies: [{ ...cur, gasPriceStep: c.keplr.gas }], stakeCurrency: cur,
+    ...(c.keplr.features ? { features: c.keplr.features } : {}),
   };
 }
 
@@ -66,8 +67,8 @@ export function openDelegate(c, v) {
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
   const msg = (t, cls = '') => { const m = dlg.querySelector('#dmsg'); m.className = 'small ' + cls; m.innerHTML = t; };
-  const gas = 300000, feeAmt = Math.ceil(gas * c.keplr.gas.average);
-  dlg.querySelector('#dfee').textContent = `Network fee: ${fmt(feeAmt / 10 ** c.decimals, 6)} ${c.symbol} (gas ${fmt(gas)} × ${c.keplr.gas.average} ${c.denom})`;
+  const gas = c.keplr.gasLimit || 300000, gp = c.keplr.gas.average, feeAmt = gp >= 1 ? BigInt(Math.round(gp)) * BigInt(gas) : BigInt(Math.ceil(gas * gp));
+  dlg.querySelector('#dfee').textContent = `Network fee: ${fmt(Number(feeAmt) / 10 ** c.decimals, 6)} ${c.symbol} (gas ${fmt(gas)} × ${c.keplr.gas.average} ${c.denom})`;
   let key = null;
   const show = async (k) => {
     key = k;
@@ -92,7 +93,7 @@ export function openDelegate(c, v) {
       const a = acc.base_account || acc.base_vesting_account?.base_account || acc;
       const msgDelegate = cat(fStr(1, key.bech32Address), fStr(2, v.op), fBytes(3, coin(c.denom, base)));
       const body = cat(fBytes(1, any('/cosmos.staking.v1beta1.MsgDelegate', msgDelegate)), fStr(2, 'via explorer.vickypulsican.com'));
-      const pub = any('/cosmos.crypto.secp256k1.PubKey', fBytes(1, key.pubKey));
+      const pub = any(c.keplr.pubKeyType || '/cosmos.crypto.secp256k1.PubKey', fBytes(1, key.pubKey));
       const signer = cat(fBytes(1, pub), fBytes(2, fBytes(1, fVar(1, 1))), fVar(3, a.sequence || 0));
       const auth = cat(fBytes(1, signer), fBytes(2, cat(fBytes(1, coin(c.denom, feeAmt)), fVar(2, gas))));
       msg('Confirm in Keplr…');
