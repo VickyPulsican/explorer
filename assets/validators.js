@@ -1,5 +1,5 @@
 import { api } from './net.js';
-import { validators, params, block, blockTime, latestBlock } from './data.js';
+import { validators, params, block, blockTime, latestBlock, selfBond } from './data.js';
 import { openDelegate } from './delegate.js';
 import { searchTxs, txBadge, eventAttrs, kindSummary } from './txkinds.js';
 import { txRows } from './tx.js';
@@ -9,6 +9,15 @@ import { $, esc, fmt, ago, short, pct, dur, card, stat, bar, kv, errBox, avatar,
 const upColor = (u) => u === null ? 'var(--dim)' : u >= 0.995 ? 'var(--ok)' : u >= 0.97 ? 'var(--warn)' : 'var(--bad)';
 const statusChip = (v) => v.jailed ? '<span class="chip bad">Jailed</span>' : v.status === 'BOND_STATUS_BONDED' ? '<span class="chip">Active</span>' : v.status === 'BOND_STATUS_UNBONDING' ? '<span class="chip warn">Unbonding</span>' : '<span class="chip grey">Inactive</span>';
 const safeUrl = (u) => { try { const x = new URL(/^https?:\/\//.test(u) ? u : 'https://' + u); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; } };
+
+const ownCache = new Map();
+const ownTxt = (c, v, own) => { if (own === null) return ''; const r = v.tokens ? own / v.tokens : 0; return `own ${short(own)} (${r > 0 && r < 0.001 ? '<0.1%' : pct(r, 1)})`; };
+async function loadOwn(c, rows) {
+  const todo = rows.filter((v) => !ownCache.has(v.op)).slice(0, 150);
+  let i = 0;
+  const worker = async () => { while (i < todo.length) { const v = todo[i++]; const own = await selfBond(c, v).catch(() => null); ownCache.set(v.op, own); const el = document.querySelector(`[data-own="${v.op}"]`); if (el) el.textContent = ownTxt(c, v, own); } };
+  await Promise.all(Array.from({ length: 6 }, worker));
+}
 
 export async function viewValidators(ctx) {
   const c = ctx.chain;
@@ -46,13 +55,14 @@ export async function viewValidators(ctx) {
       ${rows.map((v, i) => `<tr class="${ours(v) ? 'mine' : ''}${warn(v) ? ' over' : ''}">
         <td class="muted">${v.rank || i + 1}</td>
         <td><a class="who" href="#/${c.id}/validator/${v.op}">${avatar(v.moniker, v.identity)}<span class="stack"><b>${esc(v.moniker)}</b>${ours(v) ? '<small class="ok">Our validator</small>' : ''}</span></a></td>
-        <td><span class="stack"><span>${short(v.tokens)} ${c.symbol}</span>${warn(v) ? `<small class="warn">⚠ ${pct(v.share)}</small>` : `<small class="muted">${tab === 'active' ? pct(v.share) : '&nbsp;'}</small>`}</span></td>
+        <td><span class="stack"><span>${short(v.tokens)} ${c.symbol}</span>${warn(v) ? `<small class="warn">⚠ ${pct(v.share)}</small>` : `<small class="muted">${tab === 'active' ? pct(v.share) : ''}</small>`}<small class="own-s muted" data-own="${v.op}">${ownCache.has(v.op) ? ownTxt(c, v, ownCache.get(v.op)) : ''}</small></span></td>
         <td>${tab === 'active' ? `<span class="stack"><small class="muted">${pct(v.cum, 1)}</small>${bar(v.cum * 100, 'var(--line)')}</span>` : statusChip(v)}</td>
         <td class="r">${pct(v.rate, v.rate * 100 % 1 ? 1 : 0)}</td>
         <td><span class="upt">${bar(v.uptime === null ? 0 : v.uptime * 100, upColor(v.uptime))}<small style="color:${upColor(v.uptime)}">${v.uptime === null ? '—' : pct(v.uptime)}</small></span></td>
         <td class="r"><a class="btn sm ${ours(v) ? 'pri' : ''}" href="#/${c.id}/validator/${v.op}">View</a></td></tr>${warn(v) ? `<tr class="overnote"><td colspan="7">⚠ <b>This validator has more than ${capPct} of total stake.</b> For a more decentralized network, consider <a href="#" data-below>validators below ${capPct}</a>.</td></tr>` : ''}`).join('') || '<tr><td colspan="7" class="muted">No validator matches.</td></tr>'}
       </tbody></table></div>`);
     fillAvatars($('#vtable'));
+    loadOwn(c, rows);
     $('#vtable').querySelectorAll('[data-below]').forEach((a) => a.onclick = (e) => { e.preventDefault(); $('#vcap').checked = true; draw(); });
   };
   $('#vcap').onchange = () => draw();
@@ -90,6 +100,9 @@ export async function viewValidator(ctx, op) {
       ${stat('Uptime (window)', v.uptime === null ? '—' : pct(v.uptime), v.missed === null ? 'no signing info' : `${fmt(v.missed)} missed of ${fmt(window)}`)}
       ${stat('Delegators', '<span id="dcount"><span class="sk"></span></span>', '<span id="selfb">&nbsp;</span>')}
     </div>
+    ${card(`<div class="pad col stakesplit"><div class="row sb"><h2>Stake breakdown</h2><span class="muted small">total ${short(v.tokens)} ${esc(c.symbol)}</span></div>
+      <div class="ssbar" id="ssbar"><span class="own" style="flex:0"></span><span class="oth" style="flex:1"></span></div>
+      <div class="sslegend"><span class="own"><i></i>Own stake (self-bond) <b id="ssown"><span class="sk"></span></b></span><span class="oth"><i></i>Delegated by others <b id="ssoth"><span class="sk"></span></b></span></div></div>`)}
     <div class="grid2">
       ${card(`<div class="pad col"><div class="row sb"><h2>Validator health</h2><span id="hchip"></span></div>
         <div class="grid-mini">
@@ -128,8 +141,14 @@ export async function viewValidator(ctx, op) {
   blockTime(c).then((bt) => { if (ctx.current()) $('#tleft').textContent = v.missed === null || v.jailed ? '—' : '≈ ' + dur((allowed - v.missed) * bt); }).catch(() => ($('#tleft').textContent = '—'));
   api(c, `/cosmos/staking/v1beta1/validators/${v.op}/delegations?pagination.limit=1&pagination.count_total=true`)
     .then((j) => { if (ctx.current()) $('#dcount').textContent = j.pagination?.total ? fmt(j.pagination.total) : '—'; }).catch(() => ($('#dcount').textContent = '—'));
-  if (v.account) api(c, `/cosmos/staking/v1beta1/validators/${v.op}/delegations/${v.account}`)
-    .then((j) => { if (ctx.current()) $('#selfb').textContent = `self-bond ${short(+j.delegation_response.balance.amount / 10 ** c.decimals)} ${c.symbol}`; }).catch(() => {});
+  selfBond(c, v).then((own) => {
+    if (!ctx.current() || own === null) return;
+    const oth = Math.max(0, v.tokens - own), tot = v.tokens || 1;
+    $('#selfb').textContent = `self-bond ${short(own)} ${c.symbol}`;
+    $('#ssbar').innerHTML = `<span class="own" style="flex:${own}" title="Own stake ${pct(own / tot)}"></span><span class="oth" style="flex:${oth}" title="Delegated by others ${pct(oth / tot)}"></span>`;
+    $('#ssown').innerHTML = `${short(own)} ${esc(c.symbol)} <small>${pct(own / tot)}</small>`;
+    $('#ssoth').innerHTML = `${short(oth)} ${esc(c.symbol)} <small>${pct(oth / tot)}</small>`;
+  }).catch(() => {});
   validatorTxs(ctx, c, v);
   rewards(ctx, c, v);
   // signing timeline: a block's last_commit holds the signatures for the block before it

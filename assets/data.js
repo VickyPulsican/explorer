@@ -16,6 +16,12 @@ export async function consHex(pubB64) {
   return [...h.slice(0, 20)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
+// self-bond of one validator (its operator account's delegation to itself), cached 10 min
+export const selfBond = (c, v) => memo(c.id + ':self:' + v.op, 600000, async () => {
+  if (!v.account) return null;
+  try { const j = await api(c, `/cosmos/staking/v1beta1/validators/${v.op}/delegations/${v.account}`); return +j.delegation_response.balance.amount / 10 ** c.decimals; }
+  catch { return 0; }
+});
 export const params = (c) => memo(c.id + ':params', 600000, async () => {
   const [slashing, staking, pool, supply] = await Promise.all([
     api(c, '/cosmos/slashing/v1beta1/params').catch(() => null),

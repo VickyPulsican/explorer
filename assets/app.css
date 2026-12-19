@@ -525,3 +525,14 @@ small.warn,p.warn{color:var(--warn)}
 .rewbox i{font-style:normal;color:var(--ok);font-weight:600;font-size:13px;min-height:1em}
 .slashline{margin:2px 0 0;line-height:1.6}
 @media (max-width:600px){.rew{grid-template-columns:1fr}}
+/* stake breakdown */
+.ssbar{display:flex;height:14px;border-radius:999px;overflow:hidden;gap:3px;background:var(--chip)}
+.ssbar span{min-width:4px;border-radius:3px}
+.ssbar .own,.sslegend .own i{background:var(--accent)}
+.ssbar .oth,.sslegend .oth i{background:#2dd4bf}
+.sslegend{display:flex;flex-wrap:wrap;gap:10px 28px;font-size:13.5px;color:var(--muted)}
+.sslegend span{display:inline-flex;align-items:center;gap:8px}.sslegend i{width:10px;height:10px;border-radius:3px}
+.sslegend b{color:var(--text)}.sslegend small{color:var(--dim);font-weight:500;margin-left:4px}
+.own-s{font-size:11.5px}
+td .stack small.own-s{display:inline}td .stack small.own-s:not(:empty)::before{content:" · "}
+td .stack:has(.own-s){display:block}td .stack:has(.own-s)>span{display:block}
