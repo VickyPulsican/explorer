@@ -583,3 +583,17 @@ a.calcdel{display:flex;justify-content:center;text-decoration:none}
 .p3d{width:132px;height:140px;flex:none;display:grid;place-items:end center;border-radius:22px;background:radial-gradient(circle at 50% 42%,rgba(11,104,111,.6),rgba(229,56,59,.2) 60%,transparent 76%);overflow:hidden}
 .p3d img{height:134px;width:auto;filter:drop-shadow(0 10px 16px rgba(0,0,0,.6))}
 @media (max-width:600px){.p3d{width:96px;height:104px}.p3d img{height:100px}}
+/* parameter values: smoother type (Inter 600, not heavy display bold); labels only for the direct span */
+.pgrid .kv span span,.pgrid .kv b span{font-size:inherit;font-weight:inherit;letter-spacing:inherit;text-transform:none;color:inherit}
+.pgrid .kv b,.ccard-stats b,.lv-m b{font-family:"Inter",system-ui,sans-serif;font-weight:600;font-size:14.5px;letter-spacing:-.01em;color:color-mix(in srgb,var(--text) 92%,var(--muted));font-feature-settings:"tnum" 1,"cv11" 1,"ss01" 1}
+/* search suggestions */
+.search{position:relative}
+.sugg{position:absolute;left:0;right:0;top:calc(100% + 8px);z-index:60;max-height:420px;overflow:auto;padding:6px;border-radius:14px;background:var(--card);border:1px solid var(--line);box-shadow:0 24px 50px -12px rgba(0,0,0,.65)}
+.sg-h{padding:8px 10px 4px;font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.sg{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;color:var(--text);text-decoration:none;font-size:14px}
+.sg:hover,.sg.on{background:color-mix(in srgb,var(--accent) 12%,transparent);text-decoration:none}
+.sg svg{color:var(--muted);flex:none}
+.sg-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sg-t b{font-weight:600}
+.sg small{color:var(--muted);font-size:12px;white-space:nowrap}
+.sg .av.sm{width:22px;height:22px;font-size:9px;flex:none}
+.sg-logo{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none}

@@ -63,7 +63,7 @@ export async function paramsGrid(c, el) {
   const m = mint?.params, d = dist?.params, s = p.slashing, st = p.staking, gp = gv?.params || gv?.voting_params, tp = gvt?.params || gvt?.tally_params;
   const cp = (pool?.pool || []).find((x) => x.denom === c.denom);
   const box = (t, rows) => card(`<div class="sect"><h2>${t}</h2></div><div class="pad kvs">${rows.filter(Boolean).join('') || '<span class="muted">Not available</span>'}</div>`);
-  const P = (x, dg = 2) => x == null ? null : (parseFloat(x) * 100).toFixed(dg) + '%';
+  const P = (x, dg = 2) => x == null ? null : (parseFloat(x) * 100).toFixed(dg).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1') + '%';
   el.innerHTML = `<div class="pgrid">
     ${box('Economy', [p.supply != null && kv('Total supply', `${short(p.supply)} ${c.symbol}`), cp && kv('Community pool', `${short(Number(cp.amount.split('.')[0]) / 10 ** c.decimals)} ${c.symbol}`, 'Tokens held by the chain itself. Governance proposals can spend them.'), d && kv('Community tax', P(d.community_tax), 'Share of staking rewards that goes to the community pool before validators and delegators are paid.')])}
     ${box('Staking', [p.bonded != null && kv('Bonded tokens', `${short(p.bonded)} ${c.symbol}`), p.bonded && p.supply && kv('Bonded ratio', pct(p.bonded / p.supply), 'Share of all tokens that is staked. Inflation moves up when this is below the goal and down when above it.'), st && kv('Max validators', st.max_validators, 'Size of the active set: only this many validators, ranked by stake, sign blocks and earn rewards.'), st && kv('Unbonding time', days(st.unbonding_time), 'How long unstaked tokens stay locked before they can be moved. They earn nothing during this time.')])}

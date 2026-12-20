@@ -294,6 +294,61 @@ $('#search').onsubmit = async (e) => {
   } catch {}
   say('No block, transaction, address or validator matches that.');
 };
+// --- search suggestions: validators, chains, pages, and what the typed text looks like ---
+(function suggest() {
+  const q = $('#q'), form = $('#search');
+  const box = document.createElement('div'); box.className = 'sugg'; box.id = 'sugg'; box.setAttribute('role', 'listbox'); box.hidden = true;
+  form.appendChild(box); q.setAttribute('aria-controls', 'sugg'); q.setAttribute('aria-autocomplete', 'list');
+  let items = [], sel = -1, seq = 0;
+  const close = () => { box.hidden = true; sel = -1; };
+  const go2 = (it) => { if (!it) return; close(); q.value = ''; q.blur(); location.hash = it.href; };
+  const render = () => {
+    if (!items.length) { close(); return; }
+    let lastGroup = '';
+    box.innerHTML = items.map((it, i) => {
+      const head = it.group !== lastGroup ? `<div class="sg-h">${esc(it.group)}</div>` : ''; lastGroup = it.group;
+      return `${head}<a class="sg${i === sel ? ' on' : ''}" role="option" data-i="${i}" href="${it.href}">${it.ico || ''}<span class="sg-t">${it.html}</span>${it.meta ? `<small>${it.meta}</small>` : ''}</a>`;
+    }).join('');
+    box.hidden = false; fillAvatars(box);
+  };
+  const build = async () => {
+    const t = q.value.trim(), c = route.chain, my = ++seq, low = t.toLowerCase(), out = [];
+    if (!t) { close(); return; }
+    if (/^\d+$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/block/${t}`, html: `Block <b>#${fmt(+t)}</b>`, meta: c.name, ico: icon('M21 16V8l-9-5-9 5v8l9 5 9-5z', 16) });
+    if (/^(0x)?[0-9A-Fa-f]{64}$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/tx/${t.replace(/^0x/, '').toUpperCase()}`, html: `Transaction <b>${esc(t.slice(0, 10))}…</b>`, meta: c.name, ico: icon('M7 7h13l-3-3M17 17H4l3 3', 16) });
+    if (t.startsWith(c.prefix + 'valoper1')) out.push({ group: 'Go to', href: `#/${c.id}/validator/${t}`, html: `Validator <b>${esc(t.slice(0, 18))}…</b>`, meta: c.name, ico: icon('M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 16) });
+    else if (t.startsWith(c.prefix + '1')) out.push({ group: 'Go to', href: `#/${c.id}/account/${t}`, html: `Account <b>${esc(t.slice(0, 16))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
+    CHAINS.filter((x) => x.name.toLowerCase().includes(low) || x.short?.toLowerCase().includes(low) || x.id.includes(low)).slice(0, 3)
+      .forEach((x) => out.push({ group: 'Networks', href: `#/${x.id}/overview`, html: `<b>${esc(x.name)}</b>`, meta: x.network === 'mainnet' ? 'Mainnet' : 'Testnet', ico: `<img class="sg-logo" src="${x.logo}" alt="">` }));
+    PAGES.filter(([, n]) => n.toLowerCase().startsWith(low)).slice(0, 2)
+      .forEach(([k, n, d]) => out.push({ group: 'Pages', href: `#/${c.id}/${k}`, html: `${esc(n)}`, meta: c.name, ico: icon(d, 16) }));
+    items = out; sel = items.length ? 0 : -1; render();
+    if (t.length < 2 || /^\d+$/.test(t)) return;
+    try {
+      const { all } = await validators(c);
+      if (my !== seq) return;
+      const vs = all.filter((v) => v.moniker.toLowerCase().includes(low) || v.op === t)
+        .sort((a, b) => (b.moniker.toLowerCase().startsWith(low) - a.moniker.toLowerCase().startsWith(low)) || (a.rank || 999) - (b.rank || 999)).slice(0, 6);
+      items = [...vs.map((v) => ({ group: `Validators · ${c.name}`, href: `#/${c.id}/validator/${v.op}`,
+        html: `<b>${esc(v.moniker)}</b>`, meta: v.status === 'BOND_STATUS_BONDED' ? (v.jailed ? 'jailed' : `#${v.rank} · ${short(v.tokens)} ${esc(c.symbol)}`) : (v.jailed ? 'jailed' : 'inactive'),
+        ico: avatar(v.moniker, v.identity, 'sm') })), ...out];
+      sel = 0; render();
+    } catch {}
+  };
+  let tmr;
+  q.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(build, 120); });
+  q.addEventListener('focus', () => { if (q.value.trim()) build(); });
+  q.addEventListener('keydown', (e) => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % items.length; render(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel - 1 + items.length) % items.length; render(); }
+    else if (e.key === 'Enter' && sel >= 0) { e.preventDefault(); go2(items[sel]); }
+    else if (e.key === 'Escape') close();
+  });
+  box.addEventListener('mousedown', (e) => { const a = e.target.closest('.sg'); if (a) { e.preventDefault(); go2(items[+a.dataset.i]); } });
+  document.addEventListener('click', (e) => { if (!form.contains(e.target)) close(); });
+  window.addEventListener('hashchange', close);
+})();
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); } });
 setInterval(() => document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = ago(el.dataset.t))), 1000);
 window.addEventListener('hashchange', go);
