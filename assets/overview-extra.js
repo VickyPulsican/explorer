@@ -80,7 +80,7 @@ async function nodeCard(c, el) {
   const av = ni?.application_version || {}, sdk = (av.build_deps || []).find((x) => x.path === 'github.com/cosmos/cosmos-sdk');
   const best = health(c).best;
   el.outerHTML = card(`<div class="sect"><h2>Node / network</h2></div><div class="pad kvs">
-    ${kv('Application', esc(av.version || '—'))}${kv('Cosmos SDK', esc(av.cosmos_sdk_version || sdk?.version || '—'))}
+    ${kv('Application', esc(av.version || '—'))}${(() => { const full = av.cosmos_sdk_version || sdk?.version || ''; const short = full.replace(/^(v\d+\.\d+\.\d+)-0\.\d{14}-[0-9a-f]{12}$/, '$1').replace(/^(v\d+\.\d+\.\d+(?:-[a-z]+\.?\d*)?).*$/, '$1'); return kv('Cosmos SDK', full ? `<span title="${esc(full)}">${esc(short)}</span>` : '—'); })()}
     ${kv('CometBFT', esc(ni?.default_node_info?.version || st?.node_info?.version || '—'))}
     ${st ? kv('Tx index', st.node_info?.other?.tx_index === 'on' ? '<span class="ok">on</span>' : esc(st.node_info?.other?.tx_index || '—')) : ''}
     ${st?.sync_info?.earliest_block_height ? kv('History from block', fmt(st.sync_info.earliest_block_height)) : ''}

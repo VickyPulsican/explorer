@@ -6,7 +6,8 @@ export const b64hex = (b) => [...atob(b)].map((c) => c.charCodeAt(0).toString(16
 export const amount = (c, raw) => Number(BigInt(String(raw || 0).split('.')[0]) / 10n ** BigInt(Math.max(0, c.decimals - 2))) / 100;
 export const short = (n) => n >= 1e9 ? fmt(n / 1e9, 2) + 'B' : n >= 1e6 ? fmt(n / 1e6, 2) + 'M' : n >= 1e3 ? fmt(n / 1e3, 1) + 'K' : fmt(n, 2);
 export const initials = (n) => { const w = String(n).split(/[\s_\-.]+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[1][0] : String(n).slice(0, 2)).toUpperCase(); };
-export const pct = (x, d = 2) => (x * 100).toFixed(d) + '%';
+// percent without useless trailing zeros: 67.00% → 67%, 33.40% → 33.4%, 52.88% stays
+export const pct = (x, d = 2) => (x * 100).toFixed(d).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1') + '%';
 export const dur = (sec) => { sec = Math.max(0, Math.round(sec)); const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} m` : `${m} m`; };
 export const icon = (d, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 export const card = (inner, cls = '') => `<section class="card ${cls}">${inner}</section>`;
