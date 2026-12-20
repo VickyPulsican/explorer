@@ -18,7 +18,7 @@ export function viewHome(ctx) {
   const group = (n, t) => { const xs = CHAINS.filter((c) => c.network === n); return xs.length ? `<section class="col"><div class="row sb"><h2 class="grp">${t} <i>${xs.length}</i></h2></div><div class="cgrid">${xs.map(card).join('')}</div></section>` : ''; };
   ctx.main.innerHTML = `
     <section class="hero home-hero">
-      <div class="hero-l"><span class="pfp xl"><img src="assets/avatar.png" alt="" width="76" height="76"></span>
+      <div class="hero-l"><span class="p3d"><img src="assets/pfp3d_bust.png" alt="Vicky_Pulsican" width="178" height="280"></span>
         <div class="hero-t"><span class="eyebrow">Multi-chain explorer</span><h1>Vicky_Pulsican Explorer</h1>
         <p class="sub">Blocks, validators, governance and upgrades for every network we validate, read live from public endpoints. Pick a chain to start.</p></div></div>
       <div class="hero-r"><span class="hero-h">${CHAINS.length}</span><span class="small muted">networks</span></div>

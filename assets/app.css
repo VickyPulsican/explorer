@@ -579,3 +579,7 @@ a.calcdel{display:flex;justify-content:center;text-decoration:none}
 @media (max-width:900px){.site-btn{order:2;padding:0 10px;min-height:40px}.site-btn svg{display:none}}
 @media (min-width:901px){.search{flex:1 1 220px;min-width:180px}}
 @media (min-width:901px) and (max-width:1400px){.site-btn svg{display:none}.site-btn{padding:0 10px}}
+/* 3D avatar on the explorer home */
+.p3d{width:132px;height:140px;flex:none;display:grid;place-items:end center;border-radius:22px;background:radial-gradient(circle at 50% 42%,rgba(11,104,111,.6),rgba(229,56,59,.2) 60%,transparent 76%);overflow:hidden}
+.p3d img{height:134px;width:auto;filter:drop-shadow(0 10px 16px rgba(0,0,0,.6))}
+@media (max-width:600px){.p3d{width:96px;height:104px}.p3d img{height:100px}}
