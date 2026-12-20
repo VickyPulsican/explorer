@@ -570,3 +570,12 @@ a.calcdel{display:flex;justify-content:center;text-decoration:none}
 /* endpoints: choose RPC / REST separately */
 .epbtns{display:inline-flex;gap:5px;flex-wrap:nowrap;justify-content:flex-end}.epbtns .btn.sm,.epbtns .chip{padding:0 9px;min-height:30px;font-size:12px}
 .epuse{color:var(--text);font-weight:600;border-bottom:2px solid var(--accent)}
+/* website link in the top bar */
+.site-btn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font-weight:600;text-decoration:none;color:var(--text)}
+.site-btn:hover{text-decoration:none;border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.site-btn img{width:20px;height:20px;border-radius:6px;image-rendering:pixelated}
+.site-btn svg{opacity:.6}
+@media (max-width:1640px){.site-btn .st-t{display:none}}
+@media (max-width:900px){.site-btn{order:2;padding:0 10px;min-height:40px}.site-btn svg{display:none}}
+@media (min-width:901px){.search{flex:1 1 220px;min-width:180px}}
+@media (min-width:901px) and (max-width:1400px){.site-btn svg{display:none}.site-btn{padding:0 10px}}
