@@ -1,0 +1,17 @@
+# Read-only JSON API for one chain, e.g. evm-api@redbelly (Apache proxies to it)
+[Unit]
+Description=EVM explorer API (%i)
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/evm-indexer/%i.env
+ExecStart=/usr/bin/python3 /opt/evm-indexer/evm_indexer.py serve --rpc ${RPC} --db /data/evm-indexer/%i.db --listen 127.0.0.1:${PORT}
+Restart=always
+RestartSec=5
+User=evmidx
+Nice=10
+CPUQuota=50%
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

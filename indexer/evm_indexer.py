@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""EVM indexer + read-only API for the Vicky_Pulsican explorer (first used for Redbelly).
+
+Reads blocks from a LOCAL node (never a public one), stores what an explorer needs in SQLite,
+and serves it as a small JSON API. Python 3.8+ standard library only.
+
+  index   follow the chain head and fill history backwards to block 1, gently
+  serve   JSON API (bind to 127.0.0.1 and put Apache/nginx with TLS in front)
+
+Load on the node is kept low on purpose (the node may be a governor/validator):
+  - new blocks are indexed first; history only with what is left of --rate (blocks per second)
+  - if the node answers slowly (> --slow seconds) history filling pauses for a minute
+  - run it with nice / a CPU quota (see evm-indexer.service)
+"""
+import argparse, json, os, signal, sqlite3, ssl, sys, threading, time, urllib.request
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS blocks(n INTEGER PRIMARY KEY, hash TEXT, ts INTEGER, miner TEXT, txc INTEGER,
+  gas_used INTEGER, gas_limit INTEGER, base_fee TEXT);
+CREATE TABLE IF NOT EXISTS txs(hash TEXT PRIMARY KEY, n INTEGER, i INTEGER, ts INTEGER, frm TEXT, too TEXT,
+  value TEXT, fee TEXT, gas_used INTEGER, status INTEGER, method TEXT, created TEXT);
+CREATE INDEX IF NOT EXISTS txs_n ON txs(n DESC, i DESC);
+CREATE TABLE IF NOT EXISTS addr(a TEXT, n INTEGER, i INTEGER, hash TEXT, PRIMARY KEY(a, n, i, hash)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS xfers(hash TEXT, li INTEGER, n INTEGER, ts INTEGER, token TEXT, frm TEXT, too TEXT,
+  value TEXT, PRIMARY KEY(hash, li));
+CREATE INDEX IF NOT EXISTS xfers_token ON xfers(token, n DESC);
+CREATE TABLE IF NOT EXISTS tokens(a TEXT PRIMARY KEY, name TEXT, symbol TEXT, decimals INTEGER, kind TEXT,
+  first_n INTEGER, xfers INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, txs INTEGER, blocks INTEGER);
+"""
+
+# ---------------------------------------------------------------- node access
+class Node:
+    def __init__(self, url, timeout=20):
+        self.url, self.timeout, self.id = url, timeout, 0
+        self.ctx = ssl._create_unverified_context() if urlparse(url).hostname in ("localhost", "127.0.0.1") else None
+        self.has_block_receipts = None
+        self.lock = threading.Lock()
+
+    def _post(self, payload):
+        req = urllib.request.Request(self.url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
+            return json.loads(r.read())
+
+    def call(self, method, params=()):
+        with self.lock:
+            self.id += 1
+            i = self.id
+        out = self._post({"jsonrpc": "2.0", "id": i, "method": method, "params": list(params)})
+        if "error" in out:
+            raise RuntimeError(f"{method}: {out['error']}")
+        return out["result"]
+
+    def batch(self, calls):
+        if not calls:
+            return []
+        payload = [{"jsonrpc": "2.0", "id": k, "method": m, "params": list(p)} for k, (m, p) in enumerate(calls)]
+        out = self._post(payload)
+        if isinstance(out, dict):  # some nodes refuse batches
+            return [self.call(m, p) for m, p in calls]
+        res = {o["id"]: o for o in out}
+        vals = []
+        for k, (m, _) in enumerate(calls):
+            o = res.get(k, {})
+            if "error" in o or "result" not in o:
+                raise RuntimeError(f"{m}: {o.get('error')}")
+            vals.append(o["result"])
+        return vals
+
+    def receipts(self, n, hashes):
+        if not hashes:
+            return []
+        if self.has_block_receipts is not False:
+            try:
+                r = self.call("eth_getBlockReceipts", [hex(n)])
+                if r is not None:
+                    self.has_block_receipts = True
+                    return r
+            except Exception:
+                if self.has_block_receipts is None:
+                    self.has_block_receipts = False
+                else:
+                    raise
+        return self.batch([("eth_getTransactionReceipt", [h]) for h in hashes])
+
+
+H = lambda x: int(x, 16) if isinstance(x, str) and x.startswith("0x") else int(x or 0)
+low = lambda a: (a or "").lower() or None
+
+
+def abi_string(data):
+    """Decode an ABI string or bytes32 return value."""
+    try:
+        b = bytes.fromhex(data[2:])
+        if len(b) == 32:
+            return b.rstrip(b"\0").decode("utf-8", "replace")
+        off = int.from_bytes(b[:32], "big")
+        ln = int.from_bytes(b[off:off + 32], "big")
+        return b[off + 32:off + 32 + ln].decode("utf-8", "replace")[:64]
+    except Exception:
+        return None
+
+
+def token_meta(node, a):
+    calls = [("eth_call", [{"to": a, "data": sel}, "latest"]) for sel in ("0x06fdde03", "0x95d89b41", "0x313ce567")]
+    out = []
+    for m, p in calls:  # one by one: a failing call must not lose the others
+        try:
+            out.append(node.call(m, p))
+        except Exception:
+            out.append(None)
+    name = abi_string(out[0]) if out[0] and out[0] != "0x" else None
+    sym = abi_string(out[1]) if out[1] and out[1] != "0x" else None
+    dec = H(out[2]) if out[2] and out[2] != "0x" and len(out[2]) <= 66 else None
+    return name, sym, dec if dec is not None and dec <= 36 else None
+
+
+# ---------------------------------------------------------------- indexer
+class Indexer:
+    def __init__(self, args):
+        self.a = args
+        self.node = Node(args.rpc)
+        self.db = sqlite3.connect(args.db, isolation_level=None)
+        self.db.executescript(SCHEMA)
+        self.stop = False
+        self.pause_until = 0
+
+    def meta(self, k, v=None):
+        if v is None:
+            r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+            return r[0] if r else None
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (k, str(v)))
+
+    def fetch(self, nums):
+        """Blocks with full transactions, plus their receipts."""
+        blocks = self.node.batch([("eth_getBlockByNumber", [hex(n), True]) for n in nums])
+        out = []
+        for b in blocks:
+            if b is None:
+                raise RuntimeError("node returned no block (pruned or not synced?)")
+            hashes = [t["hash"] for t in b["transactions"]]
+            out.append((b, self.node.receipts(H(b["number"]), hashes)))
+        return out
+
+    def store(self, items):
+        db = self.db
+        new_tokens = set()
+        db.execute("BEGIN")
+        try:
+            for b, recs in items:
+                n, ts = H(b["number"]), H(b["timestamp"])
+                txs = b["transactions"]
+                day = time.strftime("%Y-%m-%d", time.gmtime(ts))
+                db.execute("INSERT OR IGNORE INTO blocks VALUES(?,?,?,?,?,?,?,?)",
+                           (n, b["hash"], ts, low(b.get("miner")), len(txs), H(b.get("gasUsed")), H(b.get("gasLimit")),
+                            str(H(b["baseFeePerGas"])) if b.get("baseFeePerGas") else None))
+                fresh = db.execute("SELECT changes()").fetchone()[0]
+                rmap = {r["transactionHash"]: r for r in recs if r}
+                for t in txs:
+                    r = rmap.get(t["hash"], {})
+                    gu = H(r.get("gasUsed"))
+                    price = H(r.get("effectiveGasPrice") or t.get("gasPrice"))
+                    created = low(r.get("contractAddress"))
+                    inp = t.get("input") or "0x"
+                    method = inp[:10] if len(inp) >= 10 else None
+                    db.execute("INSERT OR IGNORE INTO txs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                               (t["hash"], n, H(t["transactionIndex"]), ts, low(t["from"]), low(t.get("to")),
+                                str(H(t.get("value"))), str(gu * price), gu,
+                                H(r["status"]) if r.get("status") is not None else None, method, created))
+                    i = H(t["transactionIndex"])
+                    for a in {low(t["from"]), low(t.get("to")), created} - {None}:
+                        db.execute("INSERT OR IGNORE INTO addr VALUES(?,?,?,?)", (a, n, i, t["hash"]))
+                    for lg in r.get("logs") or []:
+                        tp = lg.get("topics") or []
+                        if len(tp) < 3 or tp[0] != TRANSFER:
+                            continue
+                        tok = low(lg["address"])
+                        frm, too = "0x" + tp[1][-40:], "0x" + tp[2][-40:]
+                        if len(tp) == 4:
+                            val, kind = str(H(tp[3])), "erc721"
+                        else:
+                            d = lg.get("data") or "0x"
+                            val, kind = (str(int(d[2:66], 16)) if len(d) >= 66 else "0"), "erc20"
+                        li = H(lg["logIndex"])
+                        db.execute("INSERT OR IGNORE INTO xfers VALUES(?,?,?,?,?,?,?,?)",
+                                   (t["hash"], li, n, ts, tok, frm, too, val))
+                        if db.execute("SELECT changes()").fetchone()[0]:
+                            db.execute("INSERT INTO tokens(a,kind,first_n,xfers) VALUES(?,?,?,1) "
+                                       "ON CONFLICT(a) DO UPDATE SET xfers=xfers+1, first_n=MIN(first_n,excluded.first_n)",
+                                       (tok, kind, n))
+                            new_tokens.add(tok)
+                        for a in (frm, too):
+                            if a != "0x" + "0" * 40:
+                                db.execute("INSERT OR IGNORE INTO addr VALUES(?,?,?,?)", (a, n, i, t["hash"]))
+                if fresh:
+                    db.execute("INSERT INTO daily VALUES(?,?,1) ON CONFLICT(day) DO UPDATE SET "
+                               "txs=txs+excluded.txs, blocks=blocks+1", (day, len(txs)))
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+        for tok in new_tokens:
+            if self.db.execute("SELECT symbol IS NULL AND name IS NULL FROM tokens WHERE a=?", (tok,)).fetchone()[0]:
+                name, sym, dec = token_meta(self.node, tok)
+                self.db.execute("UPDATE tokens SET name=?, symbol=?, decimals=? WHERE a=?", (name, sym, dec, tok))
+
+    def run(self):
+        a = self.a
+        head = H(self.node.call("eth_blockNumber"))
+        if self.meta("chain_id") is None:
+            self.meta("chain_id", H(self.node.call("eth_chainId")))
+        tip = int(self.meta("tip") or (a.start - 1 if a.start else head - 1))
+        back = int(self.meta("back") or tip + 1)  # lowest block indexed (history goes below it)
+        self.meta("tip", tip); self.meta("back", back)
+        print(f"start: head {head}, tip {tip}, history down to {back}", flush=True)
+        last_log = 0
+        while not self.stop:
+            t0 = time.time()
+            try:
+                head = H(self.node.call("eth_blockNumber"))
+                lat = time.time() - t0
+                self.meta("head", head); self.meta("head_seen", int(time.time()))
+                if lat > a.slow:
+                    self.pause_until = time.time() + 60
+                # 1) new blocks first
+                while tip < head and not self.stop:
+                    nums = list(range(tip + 1, min(head, tip + a.chunk) + 1))
+                    self.store(self.fetch(nums))
+                    tip = nums[-1]; self.meta("tip", tip)
+                # 2) history, within the rate budget
+                budget = 0 if time.time() < self.pause_until else int(a.rate * a.interval)
+                while budget > 0 and back > max(a.floor, 1) and not self.stop:
+                    lo = max(back - min(a.chunk, budget), max(a.floor, 1))
+                    nums = list(range(lo, back))
+                    s = time.time()
+                    self.store(self.fetch(nums))
+                    back = lo; self.meta("back", back); budget -= len(nums)
+                    if time.time() - s > a.slow * 2:  # node got slow under our reads: back off
+                        self.pause_until = time.time() + 60
+                        break
+                    time.sleep(len(nums) / max(a.rate, 0.1))
+                if time.time() - last_log > 300:
+                    total = self.db.execute("SELECT COUNT(*) FROM blocks").fetchone()[0]
+                    print(f"head {head} tip {tip} history>={back} blocks {total}"
+                          f"{' (paused: node slow)' if time.time() < self.pause_until else ''}", flush=True)
+                    last_log = time.time()
+            except Exception as e:
+                print(f"error: {e}", file=sys.stderr, flush=True)
+                time.sleep(15)
+            time.sleep(max(0, a.interval - (time.time() - t0)))
+
+
+# ---------------------------------------------------------------- API
+class Api(BaseHTTPRequestHandler):
+    server_version = "evm-api"
+    sys_version = ""
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, obj, cache=5):
+        body = json.dumps(obj, separators=(",", ":")).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", f"public, max-age={cache}")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET")
+        self.end_headers()
+
+    def do_GET(self):
+        S = self.server
+        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        if not S.allow(ip):
+            return self.send(429, {"error": "slow down"}, 0)
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        parts = [p for p in u.path.split("/") if p]
+        if parts[:1] == ["v1"]:
+            parts = parts[1:]
+        try:
+            db = sqlite3.connect(f"file:{S.dbpath}?mode=ro", uri=True, timeout=5)
+            db.row_factory = sqlite3.Row
+            code, obj, cache = route(S, db, parts, q)
+            db.close()
+            self.send(code, obj, cache)
+        except ValueError as e:
+            self.send(400, {"error": str(e)}, 0)
+        except Exception as e:
+            self.send(500, {"error": "internal"}, 0)
+            print(f"api error {self.path}: {e}", file=sys.stderr, flush=True)
+
+
+def lim(q, d=25, m=100):
+    return max(1, min(int(q.get("limit", d)), m))
+
+
+def is_addr(s):
+    return len(s) == 42 and s.startswith("0x") and all(c in "0123456789abcdefABCDEF" for c in s[2:])
+
+
+def is_hash(s):
+    return len(s) == 66 and s.startswith("0x") and all(c in "0123456789abcdefABCDEF" for c in s[2:])
+
+
+def rows(cur):
+    return [dict(r) for r in cur.fetchall()]
+
+
+def route(S, db, p, q):
+    meta = dict(db.execute("SELECT k, v FROM meta").fetchall())
+    if p == ["status"]:
+        tip, back, head = int(meta.get("tip", 0)), int(meta.get("back", 0)), int(meta.get("head", 0))
+        last = db.execute("SELECT n, ts FROM blocks WHERE n<=? ORDER BY n DESC LIMIT 100", (tip,)).fetchall()
+        bt = (last[0][1] - last[-1][1]) / (last[0][0] - last[-1][0]) if len(last) > 1 and last[0][0] != last[-1][0] else None
+        txs = db.execute("SELECT COALESCE(SUM(txs),0) FROM daily").fetchone()[0]
+        day = db.execute("SELECT txs FROM daily ORDER BY day DESC LIMIT 1 OFFSET 1").fetchone()
+        return 200, {"chain_id": int(meta.get("chain_id", 0)), "head": head, "tip": tip, "history_from": back,
+                     "history_pct": round(100 * (tip - back + 1) / max(tip, 1), 2), "block_time": bt,
+                     "txs_indexed": txs, "txs_yesterday": day[0] if day else None,
+                     "addresses": None, "tokens": db.execute("SELECT COUNT(*) FROM tokens").fetchone()[0],
+                     "node_seen": int(meta.get("head_seen", 0)), "now": int(time.time())}, 3
+    if p == ["blocks"]:
+        before = int(q.get("before", 1 << 62))
+        if q.get("nonempty"):
+            r = db.execute("SELECT * FROM blocks WHERE n<? AND txc>0 ORDER BY n DESC LIMIT ?", (before, lim(q)))
+        else:
+            r = db.execute("SELECT * FROM blocks WHERE n<? ORDER BY n DESC LIMIT ?", (before, lim(q)))
+        return 200, {"blocks": rows(r)}, 3
+    if p[:1] == ["block"] and len(p) == 2:
+        key = p[1]
+        b = db.execute("SELECT * FROM blocks WHERE hash=?" if is_hash(key) else "SELECT * FROM blocks WHERE n=?",
+                       (key.lower() if is_hash(key) else int(key),)).fetchone()
+        if not b:
+            return 404, {"error": "block not indexed"}, 5
+        t = db.execute("SELECT * FROM txs WHERE n=? ORDER BY i", (b["n"],))
+        return 200, {"block": dict(b), "txs": rows(t)}, 60
+    if p == ["txs"]:
+        before = int(q.get("before", 1 << 62))
+        r = db.execute("SELECT * FROM txs WHERE n<? ORDER BY n DESC, i DESC LIMIT ?", (before, lim(q)))
+        return 200, {"txs": rows(r)}, 3
+    if p[:1] == ["tx"] and len(p) == 2 and is_hash(p[1]):
+        h = p[1].lower()
+        t = db.execute("SELECT * FROM txs WHERE hash=?", (h,)).fetchone()
+        x = rows(db.execute("SELECT x.*, k.symbol, k.decimals, k.kind FROM xfers x LEFT JOIN tokens k ON k.a=x.token "
+                            "WHERE x.hash=? ORDER BY li", (h,)))
+        live = S.cached(("tx", h), 30, lambda: S.node.batch([("eth_getTransactionByHash", [h]),
+                                                              ("eth_getTransactionReceipt", [h])]))
+        if not t and not (live and live[0]):
+            return 404, {"error": "transaction not found"}, 5
+        tx, rc = live if live else (None, None)
+        return 200, {"tx": dict(t) if t else None, "transfers": x,
+                     "input": tx and tx.get("input"), "gas": tx and tx.get("gas"), "nonce": tx and tx.get("nonce"),
+                     "gas_price": rc and rc.get("effectiveGasPrice"),
+                     "logs": [{"address": l["address"], "topics": l["topics"], "data": l["data"]}
+                              for l in (rc or {}).get("logs") or []][:100],
+                     "pending": bool(tx and not tx.get("blockNumber"))}, 30
+    if p[:1] == ["address"] and len(p) >= 2 and is_addr(p[1]):
+        a = p[1].lower()
+        if len(p) == 3 and p[2] == "transfers":
+            before = int(q.get("before", 1 << 62))
+            r = db.execute("SELECT x.*, k.symbol, k.decimals, k.kind FROM xfers x LEFT JOIN tokens k ON k.a=x.token "
+                           "WHERE (x.frm=? OR x.too=?) AND x.n<? ORDER BY x.n DESC, x.li DESC LIMIT ?", (a, a, before, lim(q)))
+            return 200, {"transfers": rows(r)}, 5
+        if len(p) == 3 and p[2] == "tokens":
+            toks = rows(db.execute("SELECT DISTINCT k.* FROM xfers x JOIN tokens k ON k.a=x.token "
+                                   "WHERE (x.frm=? OR x.too=?) AND k.kind='erc20' LIMIT 30", (a, a)))
+            data = "0x70a08231" + a[2:].rjust(64, "0")
+            bals = S.cached(("bals", a), 30, lambda: S.node.batch([("eth_call", [{"to": k["a"], "data": data}, "latest"])
+                                                                   for k in toks]) if toks else [])
+            for k, v in zip(toks, bals or []):
+                k["balance"] = str(H(v)) if v and v != "0x" else "0"
+            return 200, {"tokens": [k for k in toks if k.get("balance", "0") != "0"]}, 30
+        before = q.get("before")  # "n:i" cursor
+        bn, bi = (map(int, before.split(":")) if before else (1 << 62, 0))
+        r = db.execute("SELECT t.* FROM addr x JOIN txs t ON t.hash=x.hash WHERE x.a=? AND (x.n<? OR (x.n=? AND x.i<?)) "
+                       "ORDER BY x.n DESC, x.i DESC LIMIT ?", (a, bn, bn, bi if before else 1 << 30, lim(q)))
+        txs = rows(r)
+        cnt = db.execute("SELECT COUNT(*) FROM addr WHERE a=?", (a,)).fetchone()[0]
+        first = db.execute("SELECT MIN(n) FROM addr WHERE a=?", (a,)).fetchone()[0]
+        live = S.cached(("acct", a), 15, lambda: S.node.batch([("eth_getBalance", [a, "latest"]),
+                                                              ("eth_getTransactionCount", [a, "latest"]),
+                                                              ("eth_getCode", [a, "latest"])]))
+        bal, nonce, code = live or (None, None, None)
+        tok = db.execute("SELECT * FROM tokens WHERE a=?", (a,)).fetchone()
+        return 200, {"address": a, "balance": str(H(bal)) if bal else None, "nonce": H(nonce) if nonce else 0,
+                     "contract": bool(code and code != "0x"), "token": dict(tok) if tok else None,
+                     "tx_count": cnt, "first_block": first, "txs": txs,
+                     "history_from": int(meta.get("back", 0))}, 10
+    if p == ["tokens"]:
+        r = db.execute("SELECT * FROM tokens ORDER BY xfers DESC LIMIT ?", (lim(q, 50, 200),))
+        return 200, {"tokens": rows(r)}, 60
+    if p[:1] == ["token"] and len(p) == 2 and is_addr(p[1]):
+        a = p[1].lower()
+        k = db.execute("SELECT * FROM tokens WHERE a=?", (a,)).fetchone()
+        if not k:
+            return 404, {"error": "not a token we have seen"}, 30
+        x = rows(db.execute("SELECT * FROM xfers WHERE token=? ORDER BY n DESC, li DESC LIMIT ?", (a, lim(q))))
+        return 200, {"token": dict(k), "transfers": x}, 15
+    if p == ["daily"]:
+        r = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT ?", (lim(q, 30, 365),))
+        return 200, {"days": rows(r)[::-1]}, 300
+    return 404, {"error": "unknown path"}, 60
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, addr, dbpath, node, rps):
+        super().__init__(addr, Api)
+        self.dbpath, self.node, self.rps = dbpath, node, rps
+        self.hits, self.cache, self.lock = defaultdict(list), {}, threading.Lock()
+
+    def allow(self, ip):
+        now = time.time()
+        with self.lock:
+            h = [t for t in self.hits[ip] if now - t < 10]
+            h.append(now)
+            self.hits[ip] = h
+            if len(self.hits) > 5000:
+                self.hits.clear()
+            return len(h) <= self.rps * 10
+
+    def cached(self, key, ttl, fn):
+        now = time.time()
+        with self.lock:
+            hit = self.cache.get(key)
+            if hit and now - hit[0] < ttl:
+                return hit[1]
+        try:
+            val = fn()
+        except Exception:
+            return None
+        with self.lock:
+            if len(self.cache) > 5000:
+                self.cache.clear()
+            self.cache[key] = (now, val)
+        return val
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["index", "serve"])
+    ap.add_argument("--rpc", default="https://localhost:8545", help="local node JSON-RPC")
+    ap.add_argument("--db", default="/data/evm-indexer/redbelly.db")
+    ap.add_argument("--rate", type=float, default=15, help="history blocks per second (new blocks are not limited)")
+    ap.add_argument("--chunk", type=int, default=20, help="blocks per batch request")
+    ap.add_argument("--interval", type=float, default=5, help="seconds between head checks")
+    ap.add_argument("--slow", type=float, default=2.0, help="pause history for 60 s when the node answers slower than this")
+    ap.add_argument("--start", type=int, default=0, help="first run only: start following from this block (default head)")
+    ap.add_argument("--floor", type=int, default=1, help="lowest block to fill history down to")
+    ap.add_argument("--listen", default="127.0.0.1:8790")
+    ap.add_argument("--rps", type=float, default=8, help="API requests per second per client IP")
+    a = ap.parse_args()
+    os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
+    if a.cmd == "index":
+        ix = Indexer(a)
+        signal.signal(signal.SIGTERM, lambda *_: setattr(ix, "stop", True))
+        ix.run()
+    else:
+        sqlite3.connect(a.db).executescript(SCHEMA)
+        host, port = a.listen.rsplit(":", 1)
+        srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
+        print(f"API on http://{a.listen}", flush=True)
+        srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

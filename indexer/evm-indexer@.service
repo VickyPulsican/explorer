@@ -1,0 +1,18 @@
+# Indexer for one chain, e.g. evm-indexer@redbelly (reads /etc/evm-indexer/redbelly.env)
+[Unit]
+Description=EVM explorer indexer (%i)
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/evm-indexer/%i.env
+ExecStart=/usr/bin/python3 /opt/evm-indexer/evm_indexer.py index --rpc ${RPC} --db /data/evm-indexer/%i.db --rate ${RATE}
+Restart=always
+RestartSec=20
+User=evmidx
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=50%
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
