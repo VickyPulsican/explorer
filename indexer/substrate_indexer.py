@@ -122,6 +122,36 @@ def telemetry_names(feed, genesis, secs=8):
     return out
 
 
+def compact(b, i):
+    """SCALE compact integer at b[i]; returns (value, next index)."""
+    m = b[i] & 3
+    if m == 0:
+        return b[i] >> 2, i + 1
+    if m == 1:
+        return int.from_bytes(b[i:i + 2], "little") >> 2, i + 2
+    if m == 2:
+        return int.from_bytes(b[i:i + 4], "little") >> 2, i + 4
+    n = (b[i] >> 2) + 4
+    return int.from_bytes(b[i + 1:i + 1 + n], "little"), i + 1 + n
+
+
+def raw_timestamp(ext_hex):
+    """Milliseconds from a raw timestamp.set inherent: len, version 0x04, pallet, call, compact u64."""
+    b = bytes.fromhex(ext_hex[2:])
+    _, i = compact(b, 0)
+    return compact(b, i + 3)[0]
+
+
+def raw_babe_index(logs):
+    """Authority index from raw digest logs (PreRuntime 0x06, engine BABE)."""
+    for lg in logs or []:
+        b = bytes.fromhex(lg[2:])
+        if len(b) > 10 and b[0] == 6 and b[1:5] == b"BABE":
+            _, i = compact(b, 5)
+            return int.from_bytes(b[i + 1:i + 5], "little")
+    return None
+
+
 def short_args(call):
     """Keep call arguments small (no huge blobs)."""
     out = []
@@ -130,6 +160,26 @@ def short_args(call):
         t = json.dumps(v, default=str)
         out.append({"name": a.get("name"), "value": v if len(t) <= 200 else t[:200] + "…"})
     return json.dumps(out, default=str)
+
+
+def arc_batch(url, calls):
+    """JSON-RPC batch over HTTP (falls back to one by one if the server refuses batches)."""
+    import urllib.request
+    def post(payload):
+        req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+    out = post([{"jsonrpc": "2.0", "id": k, "method": m, "params": p} for k, (m, p) in enumerate(calls)])
+    if isinstance(out, dict):
+        return [post({"jsonrpc": "2.0", "id": 0, "method": m, "params": p})["result"] for m, p in calls]
+    res = {o["id"]: o for o in out}
+    vals = []
+    for k, (m, _) in enumerate(calls):
+        o = res.get(k, {})
+        if "result" not in o or o["result"] is None:
+            raise RuntimeError(f"{m}: {o.get('error')}")
+        vals.append(o["result"])
+    return vals
 
 
 class Indexer:
@@ -148,9 +198,9 @@ class Indexer:
             return r[0] if r else None
         self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (k, str(v)))
 
-    def block(self, n):
-        s = self.s
-        h = s.get_block_hash(n)
+    def block(self, n, s=None, vals=None, h=None):
+        s = s or self.s
+        h = h or s.get_block_hash(n)
         b = s.get_block(block_hash=h)
         evs = [e.value for e in s.get_events(block_hash=h)]
         ts, rows, signed, claims = None, [], 0, []
@@ -184,7 +234,7 @@ class Indexer:
                 at = attrs(e)
                 xfers.append((n, e.get("extrinsic_idx"), ei, pick(at, "from", 0), pick(at, "to", 1), str(pick(at, "amount", 2))))
         ai = babe_index(b["header"])
-        vals = self.validators()
+        vals = vals if vals is not None else self.validators()
         author = vals[ai] if ai is not None and ai < len(vals) else None
         return dict(n=n, hash=h, ts=ts, author=author, xc=len(b["extrinsics"]), ec=len(evs),
                     signed=signed, rows=rows, xfers=xfers, claims=claims)
@@ -246,6 +296,42 @@ class Indexer:
                 "bioauthed": len(auth)}
         self.meta("snapshot", json.dumps(snap))
 
+    def history(self, budget):
+        """Fill blocks below `back` from the archive node: empty blocks from raw data in batches,
+        blocks with signed extrinsics fully decoded. Returns how many blocks were stored."""
+        a, arc = self.a, self.arc
+        back = int(self.meta("back"))
+        lo = max(a.floor, back - budget)
+        if lo >= back:
+            return 0
+        heights = list(range(back - 1, lo - 1, -1))
+        hashes = arc_batch(a.archive_http, [("chain_getBlockHash", [n]) for n in heights])
+        blocks = arc_batch(a.archive_http, [("chain_getBlock", [h]) for h in hashes])
+        sess = {}
+
+        def vals_at(h):
+            si = arc.query("Session", "CurrentIndex", block_hash=h).value
+            if si not in self._hvals:
+                self._hvals[si] = arc.query("Session", "Validators", block_hash=h).value or []
+                if len(self._hvals) > 50:
+                    self._hvals.pop(next(iter(self._hvals)))
+            return self._hvals[si]
+        top_vals, bot_vals = vals_at(hashes[0]), vals_at(hashes[-1])
+        same = top_vals == bot_vals
+        for n, h, blk in zip(heights, hashes, blocks):
+            exts = blk["block"]["extrinsics"]
+            vals = top_vals if same else vals_at(h)
+            if len(exts) > 1:  # something besides the timestamp: decode fully
+                d = self.block(n, s=arc, vals=vals, h=h)
+            else:
+                ai = raw_babe_index(blk["block"]["header"]["digest"]["logs"])
+                ts = raw_timestamp(exts[0]) // 1000 if exts else None
+                d = dict(n=n, hash=h, ts=ts, author=vals[ai] if ai is not None and ai < len(vals) else None,
+                         xc=len(exts), ec=None, signed=0, rows=[], xfers=[], claims=[])
+            self.store(d)
+        self.meta("back", lo)
+        return len(heights)
+
     def run(self):
         a = self.a
         self.meta("chain", self.s.chain)
@@ -254,6 +340,12 @@ class Indexer:
         tip = int(self.meta("tip") or fin - 1)
         if self.meta("from") is None:
             self.meta("from", tip + 1)
+        if self.meta("back") is None:
+            self.meta("back", int(self.meta("from")))
+        self.arc, self._hvals = None, {}
+        if a.archive_ws:
+            from substrateinterface import SubstrateInterface
+            self.arc = SubstrateInterface(url=a.archive_ws)
         last_snap, last_log = 0, 0
         print(f"start: finalized {fin}, indexing from {tip + 1}", flush=True)
         while not self.stop:
@@ -291,6 +383,19 @@ class Indexer:
                             self.db.execute("ROLLBACK")
                         except Exception:
                             pass
+                if self.arc and a.archive_http and fin - tip <= 1 and int(self.meta("back")) > a.floor:
+                    t1 = time.time()
+                    try:
+                        done = self.history(a.hist_chunk)
+                        time.sleep(max(0, done / max(a.hist_rate, 0.1) - (time.time() - t1)))
+                    except Exception as e:
+                        print(f"history: {e}", file=sys.stderr, flush=True)
+                        time.sleep(30)
+                        try:
+                            from substrateinterface import SubstrateInterface
+                            self.arc = SubstrateInterface(url=a.archive_ws)
+                        except Exception:
+                            pass
                 if time.time() - last_snap > 60:
                     self.snapshot(); last_snap = time.time()
                 if time.time() - last_log > 600:
@@ -302,7 +407,8 @@ class Indexer:
                     self.s = self.S()
                 except Exception:
                     pass
-            time.sleep(max(0, a.interval - (time.time() - t0)))
+            if not (self.arc and int(self.meta("back") or 0) > a.floor):
+                time.sleep(max(0, a.interval - (time.time() - t0)))
 
 
 # ---------------------------------------------------------------- API
@@ -327,7 +433,8 @@ def route(S, db, p, q):
         last = db.execute("SELECT n, ts FROM blocks ORDER BY n DESC LIMIT 100").fetchall()
         bt = (last[0][1] - last[-1][1]) / (last[0][0] - last[-1][0]) if len(last) > 1 else None
         return 200, {"chain": meta.get("chain"), "symbol": sym, "decimals": int(dec), "ss58": int(ss58),
-                     "head": int(meta.get("head", 0)), "tip": int(meta.get("tip", 0)), "indexed_from": int(meta.get("from", 0)),
+                     "head": int(meta.get("head", 0)), "tip": int(meta.get("tip", 0)), "indexed_from": int(meta.get("back") or meta.get("from") or 0),
+                     "live_from": int(meta.get("from", 0)), "history_done": int(meta.get("back") or 0) <= 1,
                      "block_time": bt, "session": snap.get("session"), "epoch": snap.get("epoch"),
                      "validators": len(snap.get("validators", [])), "bioauthed": snap.get("bioauthed"),
                      "issuance": snap.get("issuance"),
@@ -354,7 +461,7 @@ def route(S, db, p, q):
     if p[:1] == ["block"] and len(p) == 2:
         b = db.execute("SELECT * FROM blocks WHERE n=?", (int(p[1]),)).fetchone()
         if not b:
-            return 404, {"error": "block not indexed", "indexed_from": int(meta.get("from", 0))}, 5
+            return 404, {"error": "block not indexed", "indexed_from": int(meta.get("back") or meta.get("from", 0))}, 5
         x = rows(db.execute("SELECT * FROM xts WHERE n=? ORDER BY i", (b["n"],)))
         t = rows(db.execute("SELECT * FROM xfers WHERE n=? ORDER BY ei", (b["n"],)))
         return 200, {"block": dict(b), "extrinsics": x, "transfers": t}, 60
@@ -391,7 +498,7 @@ def route(S, db, p, q):
                      "frozen": str(d.get("frozen", d.get("misc_frozen"))) if d else None,
                      "nonce": (info or {}).get("nonce") if isinstance(info, dict) else None,
                      "validator": v, "blocks_authored": authored[0], "last_block": authored[1],
-                     "extrinsics": x, "transfers": t, "indexed_from": int(meta.get("from", 0))}, 10
+                     "extrinsics": x, "transfers": t, "indexed_from": int(meta.get("back") or meta.get("from", 0))}, 10
     if p == ["daily"]:
         r = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT ?", (lim(q, 30, 365),))
         return 200, {"days": rows(r)[::-1]}, 300
@@ -488,6 +595,11 @@ def main():
     ap.add_argument("--pace", type=float, default=0.2, help="pause between blocks when catching up")
     ap.add_argument("--listen", default="127.0.0.1:8791")
     ap.add_argument("--rps", type=float, default=8)
+    ap.add_argument("--archive-ws", default="", help="archive node websocket for history (e.g. wss://explorer-rpc-ws.mainnet.stages.humanode.io)")
+    ap.add_argument("--archive-http", default="", help="same archive over HTTP, for batched raw blocks")
+    ap.add_argument("--hist-rate", type=float, default=40, help="history blocks per second")
+    ap.add_argument("--hist-chunk", type=int, default=50)
+    ap.add_argument("--floor", type=int, default=1)
     ap.add_argument("--telemetry", default="", help="telemetry feed URL (node names by validator address), e.g. wss://data.telemetry.humanode.io/feed/")
     ap.add_argument("--hide", default=os.environ.get("HIDE", ""), help="comma-separated addresses never to name (or env HIDE)")
     ap.add_argument("--own", default="hmsgiSFsdVZmJm3Jrbhq85tUvZP4rfH8zioVQ9rKjvc59q6QR", help="comma-separated addresses allowed to use reserved names")

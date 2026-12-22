@@ -25,7 +25,7 @@ async function loadNames(c) {
 }
 const nameOf = (c, a) => c.names?.[a] || c.claimed?.[a] || c.telem?.[a] || null;
 const nameSrc = (c, a) => c.names?.[a] ? '' : c.claimed?.[a] ? 'name set on-chain by this address' : c.telem?.[a] ? 'node name from the network telemetry' : '';
-const sinceNote = (c, s) => s?.indexed_from ? card(`<div class="pad small"><b>History starts at block ${fmt(s.indexed_from)}.</b> <span class="muted">Our ${esc(c.name)} node keeps only recent chain state, so this explorer records everything from the moment its indexer started, and keeps it from then on.</span></div>`) : '';
+const sinceNote = (c, s) => !s?.indexed_from || s.history_done ? '' : card(`<div class="pad small"><b>History is being filled.</b> <span class="muted">Everything from block ${fmt(s.indexed_from)} to now is indexed (${Math.min(100, (100 * (s.tip - s.indexed_from) / Math.max(s.tip, 1))).toFixed(1)}% of the chain). Older blocks are read from Humanode's archive node and appear here on their own.</span></div>`);
 const left = (ms) => { if (!ms) return null; const s = (ms - Date.now()) / 1000; if (s <= 0) return 'expired'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} d ${h} h` : `${h} h ${Math.floor(s % 3600 / 60)} m`; };
 
 function valTable(c, vs, tip) {
