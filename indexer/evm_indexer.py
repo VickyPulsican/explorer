@@ -348,8 +348,8 @@ def route(S, db, p, q):
         t = db.execute("SELECT * FROM txs WHERE n=? ORDER BY i", (b["n"],))
         return 200, {"block": dict(b), "txs": rows(t)}, 60
     if p == ["txs"]:
-        before = int(q.get("before", 1 << 62))
-        r = db.execute("SELECT * FROM txs WHERE n<? ORDER BY n DESC, i DESC LIMIT ?", (before, lim(q)))
+        bn, bi = map(int, q["before"].split(":")) if ":" in q.get("before", "") else (int(q.get("before", 1 << 62)), 0)
+        r = db.execute("SELECT * FROM txs WHERE n<? OR (n=? AND i<?) ORDER BY n DESC, i DESC LIMIT ?", (bn, bn, bi, lim(q)))
         return 200, {"txs": rows(r)}, 3
     if p[:1] == ["tx"] and len(p) == 2 and is_hash(p[1]):
         h = p[1].lower()
