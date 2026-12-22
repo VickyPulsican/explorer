@@ -10,7 +10,7 @@ import { viewGov, viewProposal } from './gov.js';
 import { viewUpgrades } from './upgrades.js';
 import { viewUptime } from './uptime.js';
 import { viewHome } from './home.js';
-import { openDelegate, connectKeplr, walletOf, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
+import { openDelegate, walletOf, providerOf, pickWallet, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens, evmToken, evmBlockTime } from './evm.js';
 import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime } from './substrate.js';
@@ -84,17 +84,43 @@ function renderShell() {
 function renderWallet() {
   const c = route.chain, b = $('#wallet-btn'); if (!b) return;
   b.hidden = !c.keplr || route.page === 'home';
-  const k = walletOf(c);
+  const k = walletOf(c), p = providerOf(c);
   b.classList.toggle('on', !!k);
-  b.innerHTML = k ? `<span class="dot live"></span>${esc(k.bech32Address.slice(0, c.prefix.length + 5))}…${esc(k.bech32Address.slice(-4))}` : `${icon("M3 7h18v12H3zM3 7l2-3h12l2 3M16 13h2", 16)}<span class="wl-t">Connect wallet</span>`;
-  b.title = k ? `${k.name || 'Keplr'} · ${k.bech32Address} (click to disconnect)` : 'Connect Keplr to delegate';
+  b.setAttribute('aria-haspopup', k ? 'true' : 'dialog');
+  b.innerHTML = k ? `<img src="assets/wallets/${p?.id || 'keplr'}.svg" alt="" width="18" height="18">${esc(k.bech32Address.slice(0, c.prefix.length + 5))}…${esc(k.bech32Address.slice(-4))}${icon('m7 10 5 5 5-5', 14)}` : `${icon("M3 7h18v12H3zM3 7l2-3h12l2 3M16 13h2", 16)}<span class="wl-t">Connect wallet</span>`;
+  b.title = k ? `${k.name || p?.name || 'Wallet'} · ${k.bech32Address}` : 'Connect Keplr, Leap or Cosmostation to delegate';
 }
-onWallet(() => renderWallet());
+onWallet(() => { renderWallet(); closeWalletMenu(); });
+// place a top-bar popover under its button, kept inside the bar
+function placePop(m, btn) {
+  const bar = btn.offsetParent || document.body, w = Math.min(m.offsetWidth || 420, bar.clientWidth - 16);
+  const left = Math.max(8, Math.min(btn.offsetLeft, bar.clientWidth - w - 8));
+  m.style.left = left + 'px'; m.style.top = (btn.offsetTop + btn.offsetHeight + 8) + 'px';
+}
+function closeWalletMenu() { $('#wallet-pop')?.remove(); }
+async function openWalletMenu() {
+  const c = route.chain, k = walletOf(c), p = providerOf(c), a = k.bech32Address;
+  closeWalletMenu();
+  const m = document.createElement('div'); m.id = 'wallet-pop'; m.className = 'tpop';
+  m.innerHTML = `<div class="row sb"><span class="row"><img src="assets/wallets/${p?.id || 'keplr'}.svg" alt="" width="22" height="22"><b>${esc(k.name || p?.name || 'Wallet')}</b></span><span class="chip">${esc(p?.name || '')}</span></div>
+    <div class="waddr m">${esc(a)}</div><button type="button" class="btn sm" id="wcopy">Copy address</button>
+    <div class="grid-mini"><div class="mini"><small>Available</small><b id="wbal"><span class="sk sm"></span></b></div><div class="mini"><small>Delegated</small><b id="wdel"><span class="sk sm"></span></b></div></div>
+    <a class="btn" href="#/${c.id}/account/${a}">My account →</a>
+    <div class="row sb"><button type="button" class="btn sm" id="wswitch">Switch wallet</button><button type="button" class="btn sm warnbtn" id="wout">Disconnect</button></div>`;
+  $('#wallet-btn').after(m); placePop(m, $('#wallet-btn'));
+  m.querySelector('#wcopy').onclick = (e) => { navigator.clipboard?.writeText(a); e.target.textContent = 'Copied'; };
+  m.querySelector('#wout').onclick = () => { disconnect(c); closeWalletMenu(); };
+  m.querySelector('#wswitch').onclick = () => { closeWalletMenu(); disconnect(c); pickWallet(c); };
+  const n = (raw) => fmt(Number(BigInt(String(raw || 0).split('.')[0]) / 10n ** BigInt(Math.max(0, c.decimals - 4))) / 1e4, 4);
+  api(c, `/cosmos/bank/v1beta1/balances/${a}/by_denom?denom=${c.denom}`).then((j) => { const el = m.querySelector('#wbal'); if (el) el.textContent = `${n(j.balance?.amount)} ${c.symbol}`; }).catch(() => { const el = m.querySelector('#wbal'); if (el) el.textContent = '—'; });
+  api(c, `/cosmos/staking/v1beta1/delegations/${a}`).then((j) => { const t = (j.delegation_responses || []).reduce((s, d) => s + BigInt(d.balance.amount), 0n); const el = m.querySelector('#wdel'); if (el) el.textContent = `${n(t)} ${c.symbol}`; }).catch(() => { const el = m.querySelector('#wdel'); if (el) el.textContent = '—'; });
+}
 document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#wallet-pop') && !e.target.closest('#wallet-btn')) closeWalletMenu();
   const b = e.target.closest('#wallet-btn'); if (!b) return;
   const c = route.chain;
-  if (walletOf(c)) { disconnect(c); return; }
-  try { await connectKeplr(c); } catch (err) {
+  if (walletOf(c)) { $('#wallet-pop') ? closeWalletMenu() : openWalletMenu(); return; }
+  try { await pickWallet(c); } catch (err) {
     const d = document.createElement('dialog'); d.className = 'modal';
     d.innerHTML = `<form method="dialog" class="col"><div class="row sb"><h2>Connect wallet</h2><button class="icon-btn" value="x" aria-label="Close">✕</button></div><p class="small">${errHtml(err)}</p></form>`;
     document.body.appendChild(d); d.addEventListener('close', () => d.remove()); d.showModal();
@@ -113,16 +139,40 @@ async function renderStatus() {
 setInterval(renderStatus, 1000);
 
 function renderPill() {
-  const h = health(route.chain), b = h.best;
-  const pill = $('#ep-pill');
-  pill.href = `#/${route.chain.id}/endpoints`;
+  const c = route.chain, h = health(c), b = h.best, pill = $('#ep-pill');
+  pill.href = `#/${c.id}/endpoints`;
+  const manual = h.manual || pinnedKind(c, 'rpc') || pinnedKind(c, 'api');
   if (!h.at) { pill.innerHTML = '<span class="dot wait"></span>Connecting…'; return; }
-  pill.innerHTML = b
-    ? (() => { const r = pinnedKind(route.chain, 'rpc'), a = pinnedKind(route.chain, 'api');
-        if (r || a) return `<span class="dot live"></span>${r ? 'RPC ' + esc(r) : esc(b.name)} · ${a ? 'API ' + esc(a) : esc(b.name)} <span class="muted">· chosen</span>`;
-        return `<span class="dot live"></span>${esc(b.name)}${h.manual ? ' <span class="muted">· chosen</span>' : ''}`; })()
-    : '<span class="dot bad"></span>No endpoint reachable';
+  pill.innerHTML = b ? `<span class="dot live"></span><span class="ep-t">${manual ? '' : 'Auto · '}${esc(b.name)}</span>${icon('m7 10 5 5 5-5', 14)}` : '<span class="dot bad"></span>No endpoint';
+  pill.title = 'Endpoint in use (click to change)';
+  if ($('#ep-pop')) openEpMenu(true);
 }
+function closeEpMenu() { $('#ep-pop')?.remove(); }
+function openEpMenu(refresh) {
+  const c = route.chain, h = health(c), want = pinned(c), split = pinnedKind(c, 'rpc') || pinnedKind(c, 'api');
+  const list = h.list.length ? h.list : c.endpoints, idx = c.kind === 'evm' || c.kind === 'substrate';
+  const host = (u) => { try { return new URL(u).host; } catch { return '—'; } };
+  const mode = (id, title, sub, on) => `<button type="button" class="epm ${on ? 'on' : ''}" data-m="${esc(id)}"><span class="radio"></span><span><b>${esc(title)}</b><small>${esc(sub)}</small></span></button>`;
+  const rpcE = h.list.find((e) => e.name === pinnedKind(c, 'rpc')) || h.best, apiE = h.list.find((e) => e.name === pinnedKind(c, 'api')) || h.best;
+  const html = `<div class="row sb"><b>Endpoint</b><span class="small muted">Auto picks the best healthy one</span></div>
+    <div class="epmodes">${mode('', 'Auto', idx ? 'our indexer, with failover' : 'ours when in sync, else the fastest', !want && !split)}${list.filter((e) => e.ok !== false || e.name === want).map((e) => mode(e.name, e.name, idx ? 'pin this source' : 'pin this RPC + API pair', want === e.name)).join('')}</div>
+    ${!idx && h.best ? `<div class="grid-mini"><div class="mini"><small>RPC in use</small><b>${esc(rpcE?.name || '—')}</b><span class="m small muted">${esc(host(rpcE?.rpc))}</span></div><div class="mini"><small>API in use</small><b>${esc(apiE?.name || '—')}</b><span class="m small muted">${esc(host(apiE?.api))}</span></div></div>` : ''}
+    <div class="ephealth"><div class="row sb small"><b>Provider health</b><span class="muted">${list.length} configured</span></div>
+    ${list.map((e) => `<div class="eph"><span class="dot ${e.ok === undefined ? 'wait' : e.ok ? (e.synced !== false ? 'live' : 'wait') : 'bad'}"></span><span class="grow">${esc(e.name)}${e.ours ? ' <span class="chip">ours</span>' : ''}</span><span class="m small muted">${e.height ? '#' + fmt(e.height) : '—'}</span><span class="small muted">${e.ms ? e.ms + ' ms' : e.ok === false ? 'down' : ''}</span></div>`).join('')}</div>
+    <div class="row sb"><a class="small" href="#/${c.id}/endpoints">Separate RPC / API & details →</a><button type="button" class="btn sm" id="epretry">Check again</button></div>`;
+  let m = $('#ep-pop');
+  if (refresh && !m) return;
+  if (!m) { m = document.createElement('div'); m.id = 'ep-pop'; m.className = 'tpop ep'; $('#ep-pill').after(m); }
+  m.innerHTML = html; placePop(m, $('#ep-pill'));
+  m.querySelectorAll('[data-m]').forEach((x) => x.onclick = () => { unpinAll(c); if (x.dataset.m) pin(c, x.dataset.m); renderPill(); openEpMenu(true); });
+  m.querySelector('#epretry').onclick = () => probe(c);
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#ep-pill')) { e.preventDefault(); $('#ep-pop') ? closeEpMenu() : openEpMenu(); return; }
+  if (!e.target.closest('#ep-pop')) closeEpMenu();
+});
+window.addEventListener('hashchange', () => { closeEpMenu(); closeWalletMenu(); });
+
 onHealth((c) => { if (c === route.chain) renderPill(); if (route.page === 'endpoints' && c === route.chain) viewEndpoints(); });
 
 /* ---------- views ---------- */
