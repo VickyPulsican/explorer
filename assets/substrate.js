@@ -85,12 +85,7 @@ export async function subValidators(ctx) {
   ctx.main.innerHTML = `<div class="head"><div><h1>Validators</h1><p class="sub">The current ${esc(c.name)} validator set, its bioauth time left and blocks made in the last hour.</p></div></div><div id="vl">${card('<div class="pad muted">Loading…</div>')}</div>`;
   try {
     const [v, s] = await Promise.all([idx(c, '/v1/validators'), status(c)]);
-    $('#vl').innerHTML = card(valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`
-      + card(`<div class="pad col"><h2>Show your validator's name here</h2>
-        <p class="small">Names come from your node's name on the ${esc(c.name)} telemetry (set it in the Launcher: Settings → Node name). To choose a different name, or if your node is not on telemetry, send one <b>system.remark</b> from your validator address with this text (the fee is tiny):</p>
-        <div class="row"><code class="m" id="ntag">${esc(c.nameTag || 'vp-explorer:name=')}YourName</code><button type="button" class="btn sm" id="ncopy">Copy</button></div>
-        <p class="small muted">In polkadot.js apps (connected to a ${esc(c.name)} RPC): Developer → Extrinsics → system → remark. Up to 32 letters, digits, spaces and _ - . |. Your name shows up within a minute; send a new remark to change it. Only the address itself can set its name.</p></div>`);
-    $('#ncopy').onclick = (e) => { navigator.clipboard?.writeText($('#ntag').textContent); e.target.textContent = 'Copied'; };
+    $('#vl').innerHTML = card(valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`;
   } catch (e) { $('#vl').innerHTML = errBox(e); }
 }
 
