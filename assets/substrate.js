@@ -57,7 +57,15 @@ export async function subOverview(ctx, badge) {
       ${card(`<div class="sect row sb"><h2>Latest transfers</h2><a class="small" href="#/${c.id}/txs">All activity →</a></div><div class="tw"><table class="t">${tHead}<tbody id="st"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody></table></div>`)}
     </div>
     ${card(`<div class="sect row sb"><h2>Validator risk monitor</h2><a class="small" href="#/${c.id}/validators">All validators →</a></div><div id="sv"><div class="pad muted">Loading…</div></div>`)}
+    <div id="humans"></div>
     <div id="since"></div>`;
+  idx(c, '/v1/daily?limit=120').then((j) => {
+    const d = (j.days || []).filter((x) => x.humans); if (d.length < 2 || !ctx.current()) return;
+    const max = Math.max(...d.map((x) => x.humans)), min = Math.min(...d.map((x) => x.humans)), lo = Math.max(0, min - (max - min) * 0.3 - 1);
+    $('#humans').innerHTML = card(`<div class="sect row sb"><h2>Verified humans</h2><span class="muted small">validators with an active bioauth, per day · now ${fmt(d[d.length - 1].humans)}</span></div>
+      <div class="pad"><div class="dbars">${d.map((x) => `<span title="${x.day}: ${fmt(x.humans)} verified humans" style="height:${Math.max(3, ((x.humans - lo) / Math.max(1, max - lo)) * 100)}%"></span>`).join('')}</div>
+      <div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
+  }).catch(() => {});
   async function tick(first) {
     try {
       const [s, b, t, v] = await Promise.all([status(c), idx(c, '/v1/blocks?limit=8'), idx(c, '/v1/transfers?limit=8'), first ? idx(c, '/v1/validators') : Promise.resolve(null)]);
@@ -184,3 +192,35 @@ export async function subAccount(ctx, a) {
 }
 
 export const subBlockTime = (c) => status(c).then((s) => s.block_time);
+
+/* ---------- uptime: blocks made per epoch, per validator ---------- */
+export async function subUptime(ctx) {
+  const c = ctx.chain;
+  await loadNames(c);
+  ctx.main.innerHTML = `<div class="head"><div><h1>Uptime</h1><p class="sub">Blocks each ${esc(c.name)} validator made in every epoch (~4 h) of the last week. A validator that is online makes blocks; one that is in the set but makes none was offline.</p></div>
+    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-e="42">7 days</button><button type="button" role="tab" aria-selected="false" data-e="18">3 days</button><button type="button" role="tab" aria-selected="false" data-e="6">24 h</button></div></div></div>
+    <div id="up">${card('<div class="pad muted">Loading…</div>')}</div>
+    <div class="row small muted sxlegend"><span><i class="sx ok"></i>expected share or more</span><span><i class="sx low"></i>under half</span><span><i class="sx bad"></i>in the set, no blocks</span><span><i class="sx out"></i>not in the set</span><span><i class="sx run"></i>epoch running</span></div>`;
+  async function show(n) {
+    let j;
+    try { j = await idx(c, `/v1/uptime?limit=${n}`); } catch (e) { $('#up').innerHTML = errBox(e); return; }
+    if (!j.epochs.length) { $('#up').innerHTML = card('<div class="pad muted">Not enough indexed blocks yet.</div>'); return; }
+    const eps = j.epochs;
+    const cls = (v, e) => {
+      if (v === null) return 'out';
+      const exp = e.set_size ? e.blocks / e.set_size : 0;
+      if (!e.complete) return v > 0 ? 'ok run' : 'run';
+      return v === 0 ? 'bad' : v < exp / 2 ? 'low' : 'ok';
+    };
+    const score = (r) => { let s = 0, t = 0; r.cells.forEach((v, i) => { if (v !== null && eps[i].complete) { t++; if (v > 0) s++; } }); return t ? s / t : null; };
+    const rows = j.validators.filter((r) => r.cells.some((v) => v !== null)).map((r) => ({ ...r, sc: score(r) }))
+      .sort((a, b) => (a.sc ?? 2) - (b.sc ?? 2));
+    const head = eps.map((e) => `<span class="sxh" title="epoch ${fmt(e.sess)} · blocks ${fmt(e.first)}–${fmt(e.last)} · ${new Date(e.start * 1000).toLocaleString('en-GB')}"></span>`).join('');
+    $('#up').innerHTML = card(`<div class="tw"><table class="t sxt"><thead><tr><th scope="col" style="width:26%">Validator</th><th scope="col" style="width:10%" class="r">Online</th><th scope="col">Epochs, oldest → newest</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${named(c, r.address)}${r.current ? '' : ' <span class="chip ghost">left</span>'}</td><td class="r">${r.sc === null ? '—' : `<span class="${r.sc < 0.9 ? 'warn' : 'ok'}">${(r.sc * 100).toFixed(0)}%</span>`}</td>
+        <td><div class="sxr">${r.cells.map((v, i) => `<span class="sx ${cls(v, eps[i])}" title="epoch ${fmt(eps[i].sess)}: ${v === null ? 'not in the set' : fmt(v) + ' blocks' + (eps[i].set_size ? ' (expected ~' + Math.round(eps[i].blocks / eps[i].set_size) + ')' : '')}"></span>`).join('')}</div></td></tr>`).join('')}
+      </tbody></table></div>`) + `<p class="sub">Validators with the most offline epochs first. Epochs ${fmt(eps[0].sess)}–${fmt(eps[eps.length - 1].sess)}. Rewards and weekly cycles: <a href="https://validator.crxanode.com/" target="_blank" rel="noopener">crxanode ↗</a></p>`;
+  }
+  ctx.main.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-e]').forEach((x) => x.setAttribute('aria-selected', x === b)); show(+b.dataset.e); });
+  await show(42);
+}

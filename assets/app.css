@@ -643,3 +643,9 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 @media (max-width:560px){.epmodes{grid-template-columns:1fr}}
 .tpop{background:linear-gradient(var(--card),var(--card)),var(--bg);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
 .tpop{max-height:calc(100vh - 110px);overflow:auto}.tpop .mini b{font-size:14px;font-weight:600}
+/* Substrate uptime grid */
+.sxr{display:flex;gap:2px;flex-wrap:nowrap}
+.sx{display:inline-block;flex:1;min-width:5px;max-width:16px;height:18px;border-radius:3px;background:var(--chip)}
+.sx.ok{background:var(--ok)}.sx.low{background:var(--warn)}.sx.bad{background:var(--bad)}.sx.out{background:color-mix(in srgb,var(--muted) 18%,transparent)}
+.sx.run{outline:1px dashed var(--muted);outline-offset:-1px}.sx.ok.run{opacity:.6}
+.sxlegend{gap:16px;flex-wrap:wrap}.sxlegend .sx{width:12px;height:12px;flex:none;margin-right:6px;vertical-align:-2px}

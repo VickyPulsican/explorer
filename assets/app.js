@@ -13,7 +13,7 @@ import { viewHome } from './home.js';
 import { openDelegate, walletOf, providerOf, pickWallet, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens, evmToken, evmBlockTime } from './evm.js';
-import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime } from './substrate.js';
+import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
@@ -32,7 +32,7 @@ const PAGES = [
 
 // EVM chains have their own, shorter menu
 const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'endpoints'];
-const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'endpoints'];
+const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'uptime', 'endpoints'];
 const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens');
 const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate';
 let route = { chain: CHAINS[0], page: 'overview' };
@@ -334,7 +334,7 @@ function go() {
     if (r.sub === 'block') return subBlock(ctx, r.arg);
     if (r.sub === 'tx') return subExtrinsic(ctx, r.arg);
     if (r.sub === 'account' || r.sub === 'validator') return subAccount(ctx, r.arg);
-    return ({ overview: () => subOverview(ctx, badge(r.chain, 'xl')), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+    return ({ overview: () => subOverview(ctx, badge(r.chain, 'xl')), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), uptime: () => subUptime(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.chain.kind === 'evm') {
     if (r.sub === 'block') return evmBlock(ctx, r.arg);

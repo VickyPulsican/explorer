@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS acct(a TEXT, n INTEGER, i INTEGER, kind TEXT, PRIMARY
 CREATE TABLE IF NOT EXISTS names(a TEXT PRIMARY KEY, name TEXT, n INTEGER);
 CREATE TABLE IF NOT EXISTS tnames(a TEXT PRIMARY KEY, name TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, blocks INTEGER, signed INTEGER, transfers INTEGER);
+CREATE TABLE IF NOT EXISTS sessvals(sess INTEGER, a TEXT, PRIMARY KEY(sess, a)) WITHOUT ROWID;
 """
 
 
@@ -162,6 +163,16 @@ def short_args(call):
     return json.dumps(out, default=str)
 
 
+def migrate(db):
+    """Columns added after the first release."""
+    for sql in ("ALTER TABLE blocks ADD COLUMN sess INTEGER", "ALTER TABLE daily ADD COLUMN humans INTEGER",
+                "CREATE INDEX IF NOT EXISTS blocks_sess ON blocks(sess, author)"):
+        try:
+            db.execute(sql)
+        except sqlite3.OperationalError:
+            pass
+
+
 def arc_batch(url, calls):
     """JSON-RPC batch over HTTP (falls back to one by one if the server refuses batches)."""
     import urllib.request
@@ -190,6 +201,8 @@ class Indexer:
         self.s = self.S()
         self.db = sqlite3.connect(a.db, isolation_level=None, timeout=30)
         self.db.executescript(SCHEMA)
+        migrate(self.db)
+        self._sv_done = set()
         self.stop = False
 
     def meta(self, k, v=None):
@@ -234,9 +247,13 @@ class Indexer:
                 at = attrs(e)
                 xfers.append((n, e.get("extrinsic_idx"), ei, pick(at, "from", 0), pick(at, "to", 1), str(pick(at, "amount", 2))))
         ai = babe_index(b["header"])
+        try:
+            sess_i = s.query("Session", "CurrentIndex", block_hash=h).value
+        except Exception:
+            sess_i = None
         vals = vals if vals is not None else self.validators()
         author = vals[ai] if ai is not None and ai < len(vals) else None
-        return dict(n=n, hash=h, ts=ts, author=author, xc=len(b["extrinsics"]), ec=len(evs),
+        return dict(n=n, hash=h, ts=ts, author=author, sess=sess_i, vals=vals, xc=len(b["extrinsics"]), ec=len(evs),
                     signed=signed, rows=rows, xfers=xfers, claims=claims)
 
     def validators(self):
@@ -251,8 +268,15 @@ class Indexer:
         db, ts = self.db, d["ts"] or int(time.time())
         db.execute("BEGIN")
         try:
-            db.execute("INSERT OR IGNORE INTO blocks VALUES(?,?,?,?,?,?,?)",
-                       (d["n"], d["hash"], ts, d["author"], d["xc"], d["ec"], d["signed"]))
+            db.execute("INSERT OR IGNORE INTO blocks(n, hash, ts, author, xc, ec, signed, sess) VALUES(?,?,?,?,?,?,?,?)",
+                       (d["n"], d["hash"], ts, d["author"], d["xc"], d["ec"], d["signed"], d.get("sess")))
+            if d.get("sess") is not None and d.get("vals") and d["sess"] not in self._sv_done:
+                self._sv_done.add(d["sess"])
+                db.executemany("INSERT OR IGNORE INTO sessvals VALUES(?,?)", [(d["sess"], v) for v in d["vals"]])
+            if d.get("humans") is not None:
+                day0 = time.strftime("%Y-%m-%d", time.gmtime(ts))
+                db.execute("INSERT INTO daily(day, blocks, signed, transfers, humans) VALUES(?,0,0,0,?) "
+                           "ON CONFLICT(day) DO UPDATE SET humans=MAX(COALESCE(humans,0), excluded.humans)", (day0, d["humans"]))
             if db.execute("SELECT changes()").fetchone()[0]:
                 for r in d["rows"]:
                     db.execute("INSERT OR IGNORE INTO xts VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -268,7 +292,7 @@ class Indexer:
                         continue
                     db.execute("INSERT OR REPLACE INTO names VALUES(?,?,?)", (a, nm, d["n"]))
                 day = time.strftime("%Y-%m-%d", time.gmtime(ts))
-                db.execute("INSERT INTO daily VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET blocks=blocks+1, "
+                db.execute("INSERT INTO daily(day, blocks, signed, transfers) VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET blocks=blocks+1, "
                            "signed=signed+excluded.signed, transfers=transfers+excluded.transfers",
                            (day, d["signed"], len(d["xfers"])))
             db.execute("COMMIT")
@@ -295,6 +319,10 @@ class Indexer:
                                 "heartbeat": beats.get(i)} for i, a in enumerate(vals)],
                 "bioauthed": len(auth)}
         self.meta("snapshot", json.dumps(snap))
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        self.db.execute("INSERT INTO daily(day, blocks, signed, transfers, humans) VALUES(?,0,0,0,?) "
+                        "ON CONFLICT(day) DO UPDATE SET humans=MAX(COALESCE(humans,0), excluded.humans)", (day, len(auth)))
+        self.db.executemany("INSERT OR IGNORE INTO sessvals VALUES(?,?)", [(sess, v) for v in vals])
 
     def history(self, budget):
         """Fill blocks below `back` from the archive node: empty blocks from raw data in batches,
@@ -307,20 +335,19 @@ class Indexer:
         heights = list(range(back - 1, lo - 1, -1))
         hashes = arc_batch(a.archive_http, [("chain_getBlockHash", [n]) for n in heights])
         blocks = arc_batch(a.archive_http, [("chain_getBlock", [h]) for h in hashes])
-        sess = {}
-
         def vals_at(h):
             si = arc.query("Session", "CurrentIndex", block_hash=h).value
             if si not in self._hvals:
                 self._hvals[si] = arc.query("Session", "Validators", block_hash=h).value or []
                 if len(self._hvals) > 50:
                     self._hvals.pop(next(iter(self._hvals)))
-            return self._hvals[si]
-        top_vals, bot_vals = vals_at(hashes[0]), vals_at(hashes[-1])
-        same = top_vals == bot_vals
+            return si, self._hvals[si]
+        top, bot = vals_at(hashes[0]), vals_at(hashes[-1])
+        same = top[0] == bot[0]
+        days = set(r[0] for r in self.db.execute("SELECT day FROM daily WHERE humans IS NOT NULL"))
         for n, h, blk in zip(heights, hashes, blocks):
             exts = blk["block"]["extrinsics"]
-            vals = top_vals if same else vals_at(h)
+            si, vals = top if same else vals_at(h)
             if len(exts) > 1:  # something besides the timestamp: decode fully
                 d = self.block(n, s=arc, vals=vals, h=h)
             else:
@@ -328,9 +355,48 @@ class Indexer:
                 ts = raw_timestamp(exts[0]) // 1000 if exts else None
                 d = dict(n=n, hash=h, ts=ts, author=vals[ai] if ai is not None and ai < len(vals) else None,
                          xc=len(exts), ec=None, signed=0, rows=[], xfers=[], claims=[])
+            d["sess"], d["vals"] = si, vals
+            if d.get("ts"):  # verified humans: one reading per UTC day
+                day = time.strftime("%Y-%m-%d", time.gmtime(d["ts"]))
+                if day not in days:
+                    try:
+                        d["humans"] = len(arc.query("Bioauth", "ActiveAuthentications", block_hash=h).value or [])
+                    except Exception:
+                        pass
+                    days.add(day)
             self.store(d)
         self.meta("back", lo)
         return len(heights)
+
+    def fix_sess(self, sub):
+        """Fill the session index of blocks stored before it was recorded (bisects on session changes)."""
+        rows = self.db.execute("SELECT n, hash FROM blocks WHERE sess IS NULL ORDER BY n").fetchall()
+        if not rows:
+            return
+        hs = dict(rows)
+        si = lambda n: sub.query("Session", "CurrentIndex", block_hash=hs[n]).value
+        ns = [r[0] for r in rows]
+        def fill(i, j, a, b):  # ns[i..j] inclusive, a=sess at ns[i], b=sess at ns[j]
+            if a == b:
+                self.db.execute("UPDATE blocks SET sess=? WHERE n BETWEEN ? AND ? AND sess IS NULL", (a, ns[i], ns[j]))
+                return
+            if j - i <= 1:
+                self.db.execute("UPDATE blocks SET sess=? WHERE n=?", (a, ns[i]))
+                self.db.execute("UPDATE blocks SET sess=? WHERE n=?", (b, ns[j]))
+                return
+            m = (i + j) // 2
+            c = si(ns[m])
+            fill(i, m, a, c); fill(m, j, c, b)
+        step = 2000
+        for i in range(0, len(ns), step):
+            j = min(i + step, len(ns)) - 1
+            fill(i, j, si(ns[i]), si(ns[j]))
+        for (se,) in self.db.execute("SELECT DISTINCT sess FROM blocks WHERE sess IS NOT NULL AND sess NOT IN (SELECT DISTINCT sess FROM sessvals)").fetchall():
+            n = self.db.execute("SELECT MAX(n) FROM blocks WHERE sess=?", (se,)).fetchone()[0]
+            h = self.db.execute("SELECT hash FROM blocks WHERE n=?", (n,)).fetchone()[0]
+            vals = sub.query("Session", "Validators", block_hash=h).value or []
+            self.db.executemany("INSERT OR IGNORE INTO sessvals VALUES(?,?)", [(se, v) for v in vals])
+        print(f"session index filled for {len(ns)} blocks", flush=True)
 
     def run(self):
         a = self.a
@@ -346,6 +412,10 @@ class Indexer:
         if a.archive_ws:
             from substrateinterface import SubstrateInterface
             self.arc = SubstrateInterface(url=a.archive_ws)
+        try:
+            self.fix_sess(self.arc or self.s)
+        except Exception as e:
+            print(f"fix_sess: {e}", file=sys.stderr, flush=True)
         last_snap, last_log = 0, 0
         print(f"start: finalized {fin}, indexing from {tip + 1}", flush=True)
         while not self.stop:
@@ -514,6 +584,35 @@ def route(S, db, p, q):
                      "nonce": (info or {}).get("nonce") if isinstance(info, dict) else None,
                      "validator": v, "blocks_authored": authored[0], "last_block": authored[1],
                      "extrinsics": x, "transfers": t, "indexed_from": int(meta.get("back") or meta.get("from", 0))}, 10
+    if p == ["uptime"]:
+        cur = db.execute("SELECT MAX(sess) FROM blocks").fetchone()[0]
+        if cur is None:
+            return 200, {"epochs": [], "validators": []}, 60
+        n_ep = lim(q, 42, 84)
+        lo = cur - n_ep + 1
+        eps = [dict(r) for r in db.execute("SELECT sess, MIN(n) AS first, MAX(n) AS last, MIN(ts) AS start, COUNT(*) AS blocks "
+                                           "FROM blocks WHERE sess>=? GROUP BY sess ORDER BY sess", (lo,))]
+        cnt = defaultdict(dict)
+        for se, au, c in db.execute("SELECT sess, author, COUNT(*) FROM blocks WHERE sess>=? AND author IS NOT NULL GROUP BY sess, author", (lo,)):
+            cnt[au][se] = c
+        sets = defaultdict(set)
+        for se, a in db.execute("SELECT sess, a FROM sessvals WHERE sess>=?", (lo,)):
+            sets[se].add(a)
+        size = {se: len(v) for se, v in sets.items()}
+        current = [v["address"] for v in snap.get("validators", [])]
+        others = sorted(set(cnt) - set(current))
+        vrows = []
+        for a in current + others:
+            cells = []
+            for e in eps:
+                se = e["sess"]
+                inset = a in sets.get(se, ()) if sets.get(se) else a in cnt and se in cnt[a]
+                cells.append(cnt[a].get(se, 0) if inset else None)
+            vrows.append({"address": a, "cells": cells, "current": a in current})
+        for e in eps:
+            e["set_size"] = size.get(e["sess"])
+            e["complete"] = e["sess"] < cur
+        return 200, {"epochs": eps, "validators": vrows}, 60
     if p == ["daily"]:
         r = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT ?", (lim(q, 30, 365),))
         return 200, {"days": rows(r)[::-1]}, 300
@@ -631,7 +730,7 @@ def main():
             d = ix.block(k)
             if d["rows"] or d["xfers"] or k == n:
                 print(json.dumps({x: d[x] for x in ("n", "ts", "author", "xc", "ec", "signed", "rows", "xfers")}, default=str)[:1500])
-        ix.db = sqlite3.connect(":memory:"); ix.db.executescript(SCHEMA); ix.snapshot()
+        ix.db = sqlite3.connect(":memory:"); ix.db.executescript(SCHEMA); migrate(ix.db); ix.snapshot()
         sn = json.loads(ix.meta("snapshot"))
         vs = sn["validators"]
         print("validators", len(vs), "| bioauth set", sum(1 for v in vs if v["bioauth_expires"]),
@@ -643,7 +742,7 @@ def main():
         signal.signal(signal.SIGTERM, lambda *_: setattr(ix, "stop", True))
         ix.run()
     else:
-        sqlite3.connect(a.db, timeout=30).executescript(SCHEMA)
+        con = sqlite3.connect(a.db, timeout=30); con.executescript(SCHEMA); migrate(con); con.close()
         host, port = a.listen.rsplit(":", 1)
         srv = Server((host, int(port)), a.db, a.ws, a.rps)
         print(f"API on http://{a.listen}", flush=True)
