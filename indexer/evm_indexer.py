@@ -126,7 +126,7 @@ class Indexer:
     def __init__(self, args):
         self.a = args
         self.node = Node(args.rpc)
-        self.db = sqlite3.connect(args.db, isolation_level=None)
+        self.db = sqlite3.connect(args.db, isolation_level=None, timeout=30)
         self.db.executescript(SCHEMA)
         self.stop = False
         self.pause_until = 0
@@ -470,7 +470,7 @@ def main():
         signal.signal(signal.SIGTERM, lambda *_: setattr(ix, "stop", True))
         ix.run()
     else:
-        sqlite3.connect(a.db).executescript(SCHEMA)
+        sqlite3.connect(a.db, timeout=30).executescript(SCHEMA)
         host, port = a.listen.rsplit(":", 1)
         srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
         print(f"API on http://{a.listen}", flush=True)

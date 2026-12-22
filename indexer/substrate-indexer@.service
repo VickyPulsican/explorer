@@ -1,0 +1,18 @@
+# Substrate indexer for one chain, e.g. substrate-indexer@humanode (reads /etc/evm-indexer/humanode.env)
+[Unit]
+Description=Substrate explorer indexer (%i)
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/evm-indexer/%i.env
+ExecStart=/opt/evm-indexer/subenv/bin/python /opt/evm-indexer/substrate_indexer.py index --ws ${WS} --db /data/evm-indexer/%i.db
+Restart=always
+RestartSec=20
+User=evmidx
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=25%
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

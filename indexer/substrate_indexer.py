@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""Substrate indexer + read-only API for the Vicky_Pulsican explorer (first: Humanode).
+
+The local node is a pruned validator, so this indexes FORWARD only (from the block where it starts)
+and reads the live validator set / bioauth every minute. Needs `substrate-interface` (use a venv).
+
+  index   follow finalized blocks; store blocks, signed extrinsics, transfers, account index,
+          and a validator snapshot (session validators, bioauth expiry, blocks authored, heartbeats)
+  serve   JSON API on 127.0.0.1 (Apache with TLS in front)
+
+Load: one block (+ its events) every ~6 s and a few storage reads a minute. Run with nice/ionice
+and a CPU quota (substrate-indexer@.service). The node is never restarted or reconfigured.
+"""
+import argparse, json, os, signal, sqlite3, sys, threading, time
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS blocks(n INTEGER PRIMARY KEY, hash TEXT, ts INTEGER, author TEXT, xc INTEGER, ec INTEGER, signed INTEGER);
+CREATE INDEX IF NOT EXISTS blocks_author ON blocks(author, n DESC);
+CREATE TABLE IF NOT EXISTS xts(hash TEXT, n INTEGER, i INTEGER, ts INTEGER, signer TEXT, module TEXT, call TEXT,
+  ok INTEGER, fee TEXT, args TEXT, PRIMARY KEY(n, i));
+CREATE INDEX IF NOT EXISTS xts_hash ON xts(hash);
+CREATE TABLE IF NOT EXISTS xfers(n INTEGER, i INTEGER, ei INTEGER, ts INTEGER, frm TEXT, too TEXT, amount TEXT, PRIMARY KEY(n, ei));
+CREATE TABLE IF NOT EXISTS acct(a TEXT, n INTEGER, i INTEGER, kind TEXT, PRIMARY KEY(a, n, i, kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, blocks INTEGER, signed INTEGER, transfers INTEGER);
+"""
+
+
+def attrs(ev):
+    """Event attributes as a dict whatever the library version returns."""
+    a = ev.get("attributes")
+    if isinstance(a, dict):
+        return a
+    if isinstance(a, (list, tuple)):
+        out = {}
+        for k, x in enumerate(a):
+            if isinstance(x, dict) and "value" in x:
+                out[x.get("name") or k] = x["value"]
+            else:
+                out[k] = x
+        return out
+    return {}
+
+
+def pick(d, *keys):
+    for k in keys:
+        if k in d:
+            return d[k]
+    return None
+
+
+def short_args(call):
+    """Keep call arguments small (no huge blobs)."""
+    out = []
+    for a in (call.get("call_args") or [])[:6]:
+        v = a.get("value")
+        t = json.dumps(v, default=str)
+        out.append({"name": a.get("name"), "value": v if len(t) <= 200 else t[:200] + "…"})
+    return json.dumps(out, default=str)
+
+
+class Indexer:
+    def __init__(self, a):
+        from substrateinterface import SubstrateInterface
+        self.a = a
+        self.S = lambda: SubstrateInterface(url=a.ws)
+        self.s = self.S()
+        self.db = sqlite3.connect(a.db, isolation_level=None, timeout=30)
+        self.db.executescript(SCHEMA)
+        self.stop = False
+
+    def meta(self, k, v=None):
+        if v is None:
+            r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+            return r[0] if r else None
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (k, str(v)))
+
+    def block(self, n):
+        s = self.s
+        h = s.get_block_hash(n)
+        b = s.get_block(block_hash=h, include_author=True)
+        evs = [e.value for e in s.get_events(block_hash=h)]
+        ts, rows, signed = None, [], 0
+        status, fees = {}, {}
+        for e in evs:
+            ph = e.get("extrinsic_idx")
+            mod, eid = e.get("module_id"), e.get("event_id")
+            if mod == "System" and eid in ("ExtrinsicSuccess", "ExtrinsicFailed"):
+                status[ph] = 1 if eid == "ExtrinsicSuccess" else 0
+            elif mod == "TransactionPayment" and eid == "TransactionFeePaid":
+                at = attrs(e)
+                fees[ph] = str(pick(at, "actual_fee", 1) or 0)
+        for i, x in enumerate(b["extrinsics"]):
+            v = x.value
+            call = v.get("call") or {}
+            if call.get("call_module") == "Timestamp" and call.get("call_function") == "set":
+                ts = int(call["call_args"][0]["value"]) // 1000
+            signer = v.get("address")
+            if isinstance(signer, dict):
+                signer = pick(signer, "Id", "id") or json.dumps(signer)
+            if signer:
+                signed += 1
+                rows.append((v.get("extrinsic_hash") and ("0x" + v["extrinsic_hash"].replace("0x", "")), n, i, signer,
+                             call.get("call_module"), call.get("call_function"), status.get(i), fees.get(i), short_args(call)))
+        xfers = []
+        for ei, e in enumerate(evs):
+            if e.get("module_id") == "Balances" and e.get("event_id") == "Transfer":
+                at = attrs(e)
+                xfers.append((n, e.get("extrinsic_idx"), ei, pick(at, "from", 0), pick(at, "to", 1), str(pick(at, "amount", 2))))
+        return dict(n=n, hash=h, ts=ts, author=b["header"].get("author"), xc=len(b["extrinsics"]), ec=len(evs),
+                    signed=signed, rows=rows, xfers=xfers)
+
+    def store(self, d):
+        db, ts = self.db, d["ts"] or int(time.time())
+        db.execute("BEGIN")
+        try:
+            db.execute("INSERT OR IGNORE INTO blocks VALUES(?,?,?,?,?,?,?)",
+                       (d["n"], d["hash"], ts, d["author"], d["xc"], d["ec"], d["signed"]))
+            if db.execute("SELECT changes()").fetchone()[0]:
+                for r in d["rows"]:
+                    db.execute("INSERT OR IGNORE INTO xts VALUES(?,?,?,?,?,?,?,?,?,?)",
+                               (r[0], r[1], r[2], ts, r[3], r[4], r[5], r[6], r[7], r[8]))
+                    db.execute("INSERT OR IGNORE INTO acct VALUES(?,?,?,'x')", (r[3], r[1], r[2]))
+                for (n, i, ei, f, t, amt) in d["xfers"]:
+                    db.execute("INSERT OR IGNORE INTO xfers VALUES(?,?,?,?,?,?,?)", (n, i, ei, ts, f, t, amt))
+                    for a in (f, t):
+                        if a:
+                            db.execute("INSERT OR IGNORE INTO acct VALUES(?,?,?,'t')", (a, n, ei + 100000))
+                day = time.strftime("%Y-%m-%d", time.gmtime(ts))
+                db.execute("INSERT INTO daily VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET blocks=blocks+1, "
+                           "signed=signed+excluded.signed, transfers=transfers+excluded.transfers",
+                           (day, d["signed"], len(d["xfers"])))
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+
+    def snapshot(self):
+        s = self.s
+        vals = s.query("Session", "Validators").value or []
+        auth = {x["public_key"]: x["expires_at"] for x in (s.query("Bioauth", "ActiveAuthentications").value or [])}
+        sess = s.query("Session", "CurrentIndex").value
+        disabled = set(s.query("Session", "DisabledValidators").value or [])
+        beats = {}
+        try:
+            for k, v in s.query_map("ImOnline", "ReceivedHeartbeats", [sess], max_results=500):
+                beats[int(k.value)] = bool(v.value)
+        except Exception:
+            pass
+        snap = {"at": int(time.time()), "session": sess, "epoch": s.query("Babe", "EpochIndex").value,
+                "issuance": str(s.query("Balances", "TotalIssuance").value),
+                "validators": [{"address": a, "bioauth_expires": auth.get(a), "disabled": i in disabled,
+                                "heartbeat": beats.get(i)} for i, a in enumerate(vals)],
+                "bioauthed": len(auth)}
+        self.meta("snapshot", json.dumps(snap))
+
+    def run(self):
+        a = self.a
+        self.meta("chain", self.s.chain)
+        self.meta("token", f"{self.s.token_symbol}:{self.s.token_decimals}:{self.s.ss58_format}")
+        fin = self.s.get_block_number(self.s.get_chain_finalised_head())
+        tip = int(self.meta("tip") or fin - 1)
+        if self.meta("from") is None:
+            self.meta("from", tip + 1)
+        last_snap, last_log = 0, 0
+        print(f"start: finalized {fin}, indexing from {tip + 1}", flush=True)
+        while not self.stop:
+            t0 = time.time()
+            try:
+                fin = self.s.get_block_number(self.s.get_chain_finalised_head())
+                self.meta("head", fin); self.meta("head_seen", int(time.time()))
+                while tip < fin and not self.stop:
+                    n = tip + 1
+                    try:
+                        d = self.block(n)
+                    except Exception as e:
+                        if "discarded" in str(e) or "unknown Block" in str(e):  # fell behind the pruning window
+                            print(f"block {n} state pruned, skipping to {fin - 50}", file=sys.stderr, flush=True)
+                            tip = fin - 50; self.meta("tip", tip); self.meta("gap_to", tip)
+                            continue
+                        raise
+                    self.store(d); tip = n; self.meta("tip", tip)
+                    if fin - tip > 1:
+                        time.sleep(a.pace)
+                if time.time() - last_snap > 60:
+                    self.snapshot(); last_snap = time.time()
+                if time.time() - last_log > 600:
+                    print(f"finalized {fin} tip {tip}", flush=True); last_log = time.time()
+            except Exception as e:
+                print(f"error: {e}", file=sys.stderr, flush=True)
+                time.sleep(15)
+                try:
+                    self.s = self.S()
+                except Exception:
+                    pass
+            time.sleep(max(0, a.interval - (time.time() - t0)))
+
+
+# ---------------------------------------------------------------- API
+def lim(q, d=25, m=100):
+    return max(1, min(int(q.get("limit", d)), m))
+
+
+def rows(cur):
+    return [dict(r) for r in cur.fetchall()]
+
+
+def cursor(q):
+    b = q.get("before", "")
+    return tuple(map(int, b.split(":"))) if ":" in b else (int(b) if b else 1 << 62, 0)
+
+
+def route(S, db, p, q):
+    meta = dict(db.execute("SELECT k, v FROM meta").fetchall())
+    snap = json.loads(meta.get("snapshot") or "{}")
+    sym, dec, ss58 = (meta.get("token") or "HMND:18:5234").split(":")
+    if p == ["status"]:
+        last = db.execute("SELECT n, ts FROM blocks ORDER BY n DESC LIMIT 100").fetchall()
+        bt = (last[0][1] - last[-1][1]) / (last[0][0] - last[-1][0]) if len(last) > 1 else None
+        return 200, {"chain": meta.get("chain"), "symbol": sym, "decimals": int(dec), "ss58": int(ss58),
+                     "head": int(meta.get("head", 0)), "tip": int(meta.get("tip", 0)), "indexed_from": int(meta.get("from", 0)),
+                     "block_time": bt, "session": snap.get("session"), "epoch": snap.get("epoch"),
+                     "validators": len(snap.get("validators", [])), "bioauthed": snap.get("bioauthed"),
+                     "issuance": snap.get("issuance"),
+                     "signed_indexed": db.execute("SELECT COALESCE(SUM(signed),0) FROM daily").fetchone()[0],
+                     "transfers_indexed": db.execute("SELECT COALESCE(SUM(transfers),0) FROM daily").fetchone()[0],
+                     "node_seen": int(meta.get("head_seen", 0)), "now": int(time.time())}, 3
+    if p == ["validators"]:
+        sess_from = int(meta.get("tip", 0)) - 600  # ~1 hour of blocks
+        cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks WHERE n>? GROUP BY author", (sess_from,)).fetchall())
+        last = dict(db.execute("SELECT author, MAX(n) FROM blocks GROUP BY author").fetchall())
+        vs = snap.get("validators", [])
+        for v in vs:
+            v["blocks_1h"] = cnt.get(v["address"], 0)
+            v["last_block"] = last.get(v["address"])
+        return 200, {"at": snap.get("at"), "session": snap.get("session"), "epoch": snap.get("epoch"), "validators": vs}, 20
+    if p == ["blocks"]:
+        before = int(q.get("before", 1 << 62))
+        extra = "AND signed>0" if q.get("nonempty") else ""
+        r = db.execute(f"SELECT * FROM blocks WHERE n<? {extra} ORDER BY n DESC LIMIT ?", (before, lim(q)))
+        return 200, {"blocks": rows(r)}, 3
+    if p[:1] == ["block"] and len(p) == 2:
+        b = db.execute("SELECT * FROM blocks WHERE n=?", (int(p[1]),)).fetchone()
+        if not b:
+            return 404, {"error": "block not indexed", "indexed_from": int(meta.get("from", 0))}, 5
+        x = rows(db.execute("SELECT * FROM xts WHERE n=? ORDER BY i", (b["n"],)))
+        t = rows(db.execute("SELECT * FROM xfers WHERE n=? ORDER BY ei", (b["n"],)))
+        return 200, {"block": dict(b), "extrinsics": x, "transfers": t}, 60
+    if p == ["extrinsics"]:
+        bn, bi = cursor(q)
+        r = db.execute("SELECT * FROM xts WHERE n<? OR (n=? AND i<?) ORDER BY n DESC, i DESC LIMIT ?", (bn, bn, bi, lim(q)))
+        return 200, {"extrinsics": rows(r)}, 3
+    if p[:1] == ["extrinsic"] and len(p) == 2:
+        key = p[1]
+        if "-" in key:
+            n, i = map(int, key.split("-"))
+            x = db.execute("SELECT * FROM xts WHERE n=? AND i=?", (n, i)).fetchone()
+        else:
+            x = db.execute("SELECT * FROM xts WHERE hash=?", (key.lower(),)).fetchone()
+        if not x:
+            return 404, {"error": "extrinsic not indexed"}, 10
+        t = rows(db.execute("SELECT * FROM xfers WHERE n=? AND i=?", (x["n"], x["i"])))
+        return 200, {"extrinsic": dict(x), "transfers": t}, 60
+    if p == ["transfers"]:
+        bn, bi = cursor(q)
+        r = db.execute("SELECT * FROM xfers WHERE n<? OR (n=? AND ei<?) ORDER BY n DESC, ei DESC LIMIT ?", (bn, bn, bi, lim(q)))
+        return 200, {"transfers": rows(r)}, 3
+    if p[:1] == ["account"] and len(p) == 2:
+        a = p[1]
+        if not (40 <= len(a) <= 60 and a.isalnum()):
+            raise ValueError("bad address")
+        info = S.cached(("acct", a), 15, lambda: S.sub().query("System", "Account", [a]).value)
+        x = rows(db.execute("SELECT * FROM xts WHERE signer=? ORDER BY n DESC, i DESC LIMIT 50", (a,)))
+        t = rows(db.execute("SELECT * FROM xfers WHERE frm=? OR too=? ORDER BY n DESC, ei DESC LIMIT 50", (a, a)))
+        authored = db.execute("SELECT COUNT(*), MAX(n) FROM blocks WHERE author=?", (a,)).fetchone()
+        v = next((v for v in snap.get("validators", []) if v["address"] == a), None)
+        d = (info or {}).get("data", {}) if isinstance(info, dict) else {}
+        return 200, {"address": a, "free": str(d.get("free")) if d else None, "reserved": str(d.get("reserved")) if d else None,
+                     "frozen": str(d.get("frozen", d.get("misc_frozen"))) if d else None,
+                     "nonce": (info or {}).get("nonce") if isinstance(info, dict) else None,
+                     "validator": v, "blocks_authored": authored[0], "last_block": authored[1],
+                     "extrinsics": x, "transfers": t, "indexed_from": int(meta.get("from", 0))}, 10
+    if p == ["daily"]:
+        r = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT ?", (lim(q, 30, 365),))
+        return 200, {"days": rows(r)[::-1]}, 300
+    return 404, {"error": "unknown path"}, 60
+
+
+class Api(BaseHTTPRequestHandler):
+    server_version = "sub-api"
+    sys_version = ""
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, obj, cache=5):
+        body = json.dumps(obj, separators=(",", ":"), default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", f"public, max-age={cache}")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        S = self.server
+        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        if not S.allow(ip):
+            return self.send(429, {"error": "slow down"}, 0)
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        parts = [x for x in u.path.split("/") if x]
+        if parts[:1] == ["v1"]:
+            parts = parts[1:]
+        try:
+            db = sqlite3.connect(f"file:{S.dbpath}?mode=ro", uri=True, timeout=5)
+            db.row_factory = sqlite3.Row
+            code, obj, cache = route(S, db, parts, q)
+            db.close()
+            self.send(code, obj, cache)
+        except ValueError as e:
+            self.send(400, {"error": str(e)}, 0)
+        except Exception as e:
+            self.send(500, {"error": "internal"}, 0)
+            print(f"api error {self.path}: {e}", file=sys.stderr, flush=True)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, addr, dbpath, ws, rps):
+        super().__init__(addr, Api)
+        self.dbpath, self.ws, self.rps = dbpath, ws, rps
+        self.hits, self.cache, self.lock, self._sub = defaultdict(list), {}, threading.Lock(), None
+
+    def sub(self):
+        from substrateinterface import SubstrateInterface
+        if self._sub is None:
+            self._sub = SubstrateInterface(url=self.ws)
+        return self._sub
+
+    def allow(self, ip):
+        now = time.time()
+        with self.lock:
+            h = [t for t in self.hits[ip] if now - t < 10]
+            h.append(now)
+            self.hits[ip] = h
+            if len(self.hits) > 5000:
+                self.hits.clear()
+            return len(h) <= self.rps * 10
+
+    def cached(self, key, ttl, fn):
+        now = time.time()
+        with self.lock:
+            hit = self.cache.get(key)
+            if hit and now - hit[0] < ttl:
+                return hit[1]
+            try:
+                val = fn()  # one at a time: the websocket client is not thread-safe
+            except Exception:
+                self._sub = None
+                return None
+            if len(self.cache) > 5000:
+                self.cache.clear()
+            self.cache[key] = (now, val)
+            return val
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["index", "serve", "once"])
+    ap.add_argument("--ws", default="ws://127.0.0.1:9944")
+    ap.add_argument("--db", default="/data/evm-indexer/humanode.db")
+    ap.add_argument("--interval", type=float, default=6)
+    ap.add_argument("--pace", type=float, default=0.2, help="pause between blocks when catching up")
+    ap.add_argument("--listen", default="127.0.0.1:8791")
+    ap.add_argument("--rps", type=float, default=8)
+    a = ap.parse_args()
+    os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
+    if a.cmd == "once":  # dry run: decode the latest finalized block and the validator snapshot, store nothing
+        ix = Indexer.__new__(Indexer); ix.a = a
+        from substrateinterface import SubstrateInterface
+        ix.s = SubstrateInterface(url=a.ws)
+        n = ix.s.get_block_number(ix.s.get_chain_finalised_head())
+        for k in range(n - 30, n + 1):
+            d = ix.block(k)
+            if d["rows"] or d["xfers"] or k == n:
+                print(json.dumps({x: d[x] for x in ("n", "ts", "author", "xc", "ec", "signed", "rows", "xfers")}, default=str)[:1500])
+        ix.db = sqlite3.connect(":memory:"); ix.db.executescript(SCHEMA); ix.snapshot()
+        print(ix.meta("snapshot")[:1200])
+        return
+    if a.cmd == "index":
+        ix = Indexer(a)
+        signal.signal(signal.SIGTERM, lambda *_: setattr(ix, "stop", True))
+        ix.run()
+    else:
+        sqlite3.connect(a.db, timeout=30).executescript(SCHEMA)
+        host, port = a.listen.rsplit(":", 1)
+        srv = Server((host, int(port)), a.db, a.ws, a.rps)
+        print(f"API on http://{a.listen}", flush=True)
+        srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

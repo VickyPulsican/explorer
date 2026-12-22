@@ -1,0 +1,17 @@
+# Read-only JSON API for a Substrate chain, e.g. substrate-api@humanode (Apache proxies to it)
+[Unit]
+Description=Substrate explorer API (%i)
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/evm-indexer/%i.env
+ExecStart=/opt/evm-indexer/subenv/bin/python /opt/evm-indexer/substrate_indexer.py serve --ws ${WS} --db /data/evm-indexer/%i.db --listen 127.0.0.1:${PORT}
+Restart=always
+RestartSec=5
+User=evmidx
+Nice=10
+CPUQuota=25%
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
