@@ -53,6 +53,22 @@ def pick(d, *keys):
     return None
 
 
+def babe_index(header):
+    """Authority index of the block author from the BABE pre-runtime digest (works on pruned nodes)."""
+    for log in (header.get("digest") or {}).get("logs") or []:
+        v = getattr(log, "value", log)
+        pre = v.get("PreRuntime") if isinstance(v, dict) else None
+        if not pre:
+            continue
+        eng, data = (pre[0], pre[1]) if isinstance(pre, (list, tuple)) else (pre.get("engine") or pre.get("ConsensusEngineId"), pre.get("data"))
+        if str(eng).lower() not in ("0x42414245", "babe"):
+            continue
+        b = bytes.fromhex(str(data).replace("0x", ""))
+        if len(b) >= 5:
+            return int.from_bytes(b[1:5], "little")
+    return None
+
+
 def short_args(call):
     """Keep call arguments small (no huge blobs)."""
     out = []
@@ -82,7 +98,7 @@ class Indexer:
     def block(self, n):
         s = self.s
         h = s.get_block_hash(n)
-        b = s.get_block(block_hash=h, include_author=True)
+        b = s.get_block(block_hash=h)
         evs = [e.value for e in s.get_events(block_hash=h)]
         ts, rows, signed = None, [], 0
         status, fees = {}, {}
@@ -111,8 +127,19 @@ class Indexer:
             if e.get("module_id") == "Balances" and e.get("event_id") == "Transfer":
                 at = attrs(e)
                 xfers.append((n, e.get("extrinsic_idx"), ei, pick(at, "from", 0), pick(at, "to", 1), str(pick(at, "amount", 2))))
-        return dict(n=n, hash=h, ts=ts, author=b["header"].get("author"), xc=len(b["extrinsics"]), ec=len(evs),
+        ai = babe_index(b["header"])
+        vals = self.validators()
+        author = vals[ai] if ai is not None and ai < len(vals) else None
+        return dict(n=n, hash=h, ts=ts, author=author, xc=len(b["extrinsics"]), ec=len(evs),
                     signed=signed, rows=rows, xfers=xfers)
+
+    def validators(self):
+        """Session validators, re-read when the session changes (BABE authority index -> account)."""
+        now = time.time()
+        if not getattr(self, "_vals", None) or now - self._vals_at > 60:
+            self._vals = self.s.query("Session", "Validators").value or []
+            self._vals_at = now
+        return self._vals
 
     def store(self, d):
         db, ts = self.db, d["ts"] or int(time.time())
@@ -148,9 +175,10 @@ class Indexer:
         beats = {}
         try:
             for k, v in s.query_map("ImOnline", "ReceivedHeartbeats", [sess], max_results=500):
-                beats[int(k.value)] = bool(v.value)
-        except Exception:
-            pass
+                kv = k.value[-1] if isinstance(k.value, (list, tuple)) else k.value
+                beats[int(kv)] = v.value is not None and v.value is not False
+        except Exception as e:
+            print(f"heartbeats: {e}", file=sys.stderr, flush=True)
         snap = {"at": int(time.time()), "session": sess, "epoch": s.query("Babe", "EpochIndex").value,
                 "issuance": str(s.query("Balances", "TotalIssuance").value),
                 "validators": [{"address": a, "bioauth_expires": auth.get(a), "disabled": i in disabled,
@@ -392,7 +420,11 @@ def main():
             if d["rows"] or d["xfers"] or k == n:
                 print(json.dumps({x: d[x] for x in ("n", "ts", "author", "xc", "ec", "signed", "rows", "xfers")}, default=str)[:1500])
         ix.db = sqlite3.connect(":memory:"); ix.db.executescript(SCHEMA); ix.snapshot()
-        print(ix.meta("snapshot")[:1200])
+        sn = json.loads(ix.meta("snapshot"))
+        vs = sn["validators"]
+        print("validators", len(vs), "| bioauth set", sum(1 for v in vs if v["bioauth_expires"]),
+              "| heartbeat true", sum(1 for v in vs if v["heartbeat"]), "| disabled", sum(1 for v in vs if v["disabled"]))
+        print("digest logs of latest block:", str(ix.s.get_block(block_hash=ix.s.get_block_hash(n))["header"].get("digest"))[:300])
         return
     if a.cmd == "index":
         ix = Indexer(a)
