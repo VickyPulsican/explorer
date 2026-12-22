@@ -12,6 +12,7 @@ import { viewUptime } from './uptime.js';
 import { viewHome } from './home.js';
 import { openDelegate, connectKeplr, walletOf, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
+import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens, evmToken, evmBlockTime } from './evm.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
@@ -24,9 +25,13 @@ const PAGES = [
   ['uptime', 'Uptime', 'M3 12h4l3-8 4 16 3-8h4'],
   ['governance', 'Governance', 'M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-7 10 7z'],
   ['upgrades', 'Upgrade board', 'M12 19V5M5 12l7-7 7 7'],
+  ['tokens', 'Tokens', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9h6M12 9v7'],
   ['endpoints', 'Endpoints', 'M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v.01'],
 ];
 
+// EVM chains have their own, shorter menu
+const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'endpoints'];
+const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens');
 let route = { chain: CHAINS[0], page: 'overview' };
 
 function parse() {
@@ -38,7 +43,9 @@ function parse() {
   if (p === 'tx' && arg) return { chain, page: 'txs', sub: 'tx', arg };
   if (p === 'account' && arg) return { chain, page: 'overview', sub: 'account', arg };
   if (p === 'proposal' && arg) return { chain, page: 'governance', sub: 'proposal', arg };
-  const page = PAGES.some(([k]) => k === p) ? p : 'overview';
+  if (p === 'address' && arg) return { chain, page: 'overview', sub: 'address', arg };
+  if (p === 'token' && arg) return { chain, page: 'tokens', sub: 'token', arg };
+  const page = pagesOf(chain).some(([k]) => k === p) ? p : 'overview';
   return { chain, page };
 }
 
@@ -52,7 +59,7 @@ function renderShell() {
     <span class="chain-txt"><b>${esc(c.name)}</b></span><span class="chev">${icon('m7 10 5 5 5-5', 16)}</span>`;
   const item = (x) => `<li><a href="#/${x.id}/${route.page}" class="${x === c ? 'on' : ''}" style="--c:${x.color}" ${x === c ? 'aria-current="true"' : ''}>${badge(x)}<span class="chain-txt"><b>${esc(x.name)}</b></span>${x === c ? `<span class="tick">${icon('M5 12l4 4 10-10', 16)}</span>` : ''}</a></li>`;
   $('#chain-list').innerHTML = ['mainnet', 'testnet'].map((n) => { const xs = CHAINS.filter((x) => x.network === n); return xs.length ? `<li class="cap"><span>${n === 'mainnet' ? 'Mainnets' : 'Testnets'}</span><i>${xs.length}</i></li>${xs.map(item).join('')}` : ''; }).join('');
-  $('#nav').innerHTML = PAGES.map(([k, l, d]) => `<a href="#/${c.id}/${k}" class="${k === route.page ? 'on' : ''}" ${k === route.page ? 'aria-current="page"' : ''}>${icon(d)}${l}</a>`).join('');
+  $('#nav').innerHTML = pagesOf(c).map(([k, l, d]) => `<a href="#/${c.id}/${k}" class="${k === route.page ? 'on' : ''}" ${k === route.page ? 'aria-current="page"' : ''}>${icon(d)}${l}</a>`).join('');
   $('#guide-link').href = c.guide;
 
   const del = $('#delegate-link');
@@ -97,7 +104,7 @@ async function renderStatus() {
   const st = !h.at ? ['wait', 'Checking'] : ok ? ['live', 'Healthy'] : any ? ['wait', 'Degraded'] : ['bad', 'Offline'];
   const next = h.at ? Math.max(0, 60 - Math.round((Date.now() - h.at) / 1000)) : null;
   let bt = '';
-  try { bt = (await blockTime(c)).toFixed(1) + ' s'; } catch {}
+  try { bt = (await (c.kind === 'evm' ? evmBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {}
   el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b><small>${bt ? `avg block ${bt} · ` : ''}${next !== null ? `next check ${next}s` : ''}</small></span>`;
 }
 setInterval(renderStatus, 1000);
@@ -218,6 +225,14 @@ async function viewOverview(ctx) {
 
 function viewEndpoints() {
   const c = route.chain, h = health(c), want = pinned(c), wRpc = pinnedKind(c, 'rpc'), wApi = pinnedKind(c, 'api');
+  if (c.kind === 'evm') {
+    const host = (u) => { try { return new URL(u).host; } catch { return '—'; } };
+    main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">${esc(c.name)} data in this explorer comes from our indexer, which reads our own archive node. The node itself is not public.</p></div><div class="row"><button type="button" class="btn" id="reprobe">Check again</button></div></div>
+      ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:30%">Source</th><th scope="col" style="width:30%">Indexer API</th><th scope="col" style="width:16%">Status</th><th scope="col" style="width:14%" class="r">Height</th><th scope="col" style="width:10%" class="r">Latency</th></tr></thead><tbody>
+      ${(h.list.length ? h.list : c.endpoints).map((e) => `<tr><td><b>${esc(e.name)}</b>${e.ours ? ' <span class="chip">ours</span>' : ''}</td><td class="m muted small">${esc(host(e.idx))}</td><td>${e.ok === undefined ? '<span class="muted">checking…</span>' : e.ok ? '<span class="ok">● live</span>' : `<span class="bad">● down</span><br><small class="muted">${esc(e.error || '')}</small>`}</td><td class="r m">${e.height ? fmt(e.height) : '—'}</td><td class="r">${e.ms ? e.ms + ' ms' : '—'}</td></tr>`).join('')}</tbody></table></div>`)}`;
+    $('#reprobe').onclick = () => probe(c);
+    return;
+  }
   const anyPin = want || wRpc || wApi;
   const host = (u) => { try { const x = new URL(u); return x.host + x.pathname.replace(/\/$/, ''); } catch { return '—'; } };
   const inUse = (e, kind) => (kind === 'rpc' ? wRpc : wApi) ? (kind === 'rpc' ? wRpc : wApi) === e.name : h.best === e;
@@ -261,6 +276,13 @@ function go() {
   const ctx = { chain: r.chain, main: main(), current: () => route === r,
     every: (ms, fn) => { const id = setInterval(() => { if (route !== r) return clearInterval(id); fn().catch(() => {}); }, ms); } };
   if (r.page === 'home') return viewHome(ctx);
+  if (r.chain.kind === 'evm') {
+    if (r.sub === 'block') return evmBlock(ctx, r.arg);
+    if (r.sub === 'tx') return evmTx(ctx, r.arg);
+    if (r.sub === 'address') return evmAddress(ctx, r.arg);
+    if (r.sub === 'token') return evmToken(ctx, r.arg);
+    return ({ overview: () => evmOverview(ctx, badge(r.chain, 'xl')), blocks: () => evmBlocks(ctx), txs: () => evmTxs(ctx), tokens: () => evmTokens(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+  }
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
   if (r.sub === 'block') return viewBlock(ctx, r.arg);
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
@@ -283,6 +305,14 @@ $('#search').onsubmit = async (e) => {
   e.preventDefault();
   const q = $('#q').value.trim(), c = route.chain;
   if (!q) return;
+  if (c.kind === 'evm') {
+    const go2 = (h) => { location.hash = h; $('#q').value = ''; };
+    if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
+    if (/^0x[0-9a-fA-F]{40}$/.test(q)) return go2(`#/${c.id}/address/${q.toLowerCase()}`);
+    if (/^(0x)?[0-9a-fA-F]{64}$/.test(q)) return go2(`#/${c.id}/tx/0x${q.replace(/^0x/, '').toLowerCase()}`);
+    say('Type a block number, a 0x address or a 0x transaction hash.');
+    return;
+  }
   if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
   if (/^\d+$/.test(q)) { location.hash = `#/${c.id}/block/${q}`; $('#q').value = ''; return; }
   if (q.startsWith(c.prefix + '1') && !q.startsWith(c.prefix + 'valoper')) { location.hash = `#/${c.id}/account/${q}`; $('#q').value = ''; return; }
@@ -315,15 +345,17 @@ $('#search').onsubmit = async (e) => {
     const t = q.value.trim(), c = route.chain, my = ++seq, low = t.toLowerCase(), out = [];
     if (!t) { close(); return; }
     if (/^\d+$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/block/${t}`, html: `Block <b>#${fmt(+t)}</b>`, meta: c.name, ico: icon('M21 16V8l-9-5-9 5v8l9 5 9-5z', 16) });
-    if (/^(0x)?[0-9A-Fa-f]{64}$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/tx/${t.replace(/^0x/, '').toUpperCase()}`, html: `Transaction <b>${esc(t.slice(0, 10))}…</b>`, meta: c.name, ico: icon('M7 7h13l-3-3M17 17H4l3 3', 16) });
-    if (t.startsWith(c.prefix + 'valoper1')) out.push({ group: 'Go to', href: `#/${c.id}/validator/${t}`, html: `Validator <b>${esc(t.slice(0, 18))}…</b>`, meta: c.name, ico: icon('M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 16) });
-    else if (t.startsWith(c.prefix + '1')) out.push({ group: 'Go to', href: `#/${c.id}/account/${t}`, html: `Account <b>${esc(t.slice(0, 16))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
+    const evm = c.kind === 'evm';
+    if (evm && /^0x[0-9A-Fa-f]{40}$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/address/${t.toLowerCase()}`, html: `Address <b>${esc(t.slice(0, 12))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
+    if (/^(0x)?[0-9A-Fa-f]{64}$/.test(t)) out.push({ group: 'Go to', href: evm ? `#/${c.id}/tx/0x${t.replace(/^0x/, '').toLowerCase()}` : `#/${c.id}/tx/${t.replace(/^0x/, '').toUpperCase()}`, html: `Transaction <b>${esc(t.slice(0, 10))}…</b>`, meta: c.name, ico: icon('M7 7h13l-3-3M17 17H4l3 3', 16) });
+    if (!evm && t.startsWith(c.prefix + 'valoper1')) out.push({ group: 'Go to', href: `#/${c.id}/validator/${t}`, html: `Validator <b>${esc(t.slice(0, 18))}…</b>`, meta: c.name, ico: icon('M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 16) });
+    else if (!evm && t.startsWith(c.prefix + '1')) out.push({ group: 'Go to', href: `#/${c.id}/account/${t}`, html: `Account <b>${esc(t.slice(0, 16))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
     CHAINS.filter((x) => x.name.toLowerCase().includes(low) || x.short?.toLowerCase().includes(low) || x.id.includes(low)).slice(0, 3)
       .forEach((x) => out.push({ group: 'Networks', href: `#/${x.id}/overview`, html: `<b>${esc(x.name)}</b>`, meta: x.network === 'mainnet' ? 'Mainnet' : 'Testnet', ico: `<img class="sg-logo" src="${x.logo}" alt="">` }));
-    PAGES.filter(([, n]) => n.toLowerCase().startsWith(low)).slice(0, 2)
+    pagesOf(c).filter(([, n]) => n.toLowerCase().startsWith(low)).slice(0, 2)
       .forEach(([k, n, d]) => out.push({ group: 'Pages', href: `#/${c.id}/${k}`, html: `${esc(n)}`, meta: c.name, ico: icon(d, 16) }));
     items = out; sel = items.length ? 0 : -1; render();
-    if (t.length < 2 || /^\d+$/.test(t)) return;
+    if (evm || t.length < 2 || /^\d+$/.test(t)) return;
     try {
       const { all } = await validators(c);
       if (my !== seq) return;

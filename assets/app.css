@@ -597,3 +597,10 @@ a.calcdel{display:flex;justify-content:center;text-decoration:none}
 .sg small{color:var(--muted);font-size:12px;white-space:nowrap}
 .sg .av.sm{width:22px;height:22px;font-size:9px;flex:none}
 .sg-logo{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none}
+/* EVM: transactions per day */
+.dbars{display:flex;align-items:flex-end;gap:3px;height:120px;margin-bottom:8px}
+.dbars span{flex:1;min-width:2px;border-radius:3px 3px 0 0;background:color-mix(in srgb,var(--chain,var(--accent)) 70%,transparent)}
+.dbars span:hover{background:var(--chain,var(--accent))}
+details summary{cursor:pointer;list-style:revert}
+pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240px;overflow:auto}
+.wallet-btn[hidden]{display:none}

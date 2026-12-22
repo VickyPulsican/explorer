@@ -59,6 +59,17 @@ export const CHAINS = [
     ],
   },
   {
+    id: 'redbelly', kind: 'evm', logo: 'assets/logos/redbelly.png', name: 'Redbelly', short: 'RB', chainId: '151', network: 'mainnet',
+    links: { web: 'https://redbelly.network', x: 'https://x.com/RedbellyNetwork' },
+    color: '#e5383b', symbol: 'RBNT', decimals: 18,
+    guide: 'https://vickypulsican.com/#networks',
+    about: 'Redbelly is an EVM-compatible Layer 1 for compliant asset tokenisation, run by governor and candidate nodes with DBFT consensus. Data here comes from our own archive node through our indexer.',
+    // EVM chains read our indexer API (indexer/evm_indexer.py), not the node
+    endpoints: [
+      { name: 'Vicky_Pulsican indexer', ours: true, idx: 'https://rbn-api.vickypulsican.com' },
+    ],
+  },
+  {
     id: 'atlas', logo: 'assets/logos/atlas.png', name: 'Atlas DePIN', short: 'AT', chainId: 'itineraria-1', network: 'testnet',
     links: { discord: 'https://discord.gg/r3KPXrqK9D' },
     color: '#0d9488', denom: 'uatl', symbol: 'ATL', decimals: 6, prefix: 'atl',

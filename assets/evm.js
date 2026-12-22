@@ -1,0 +1,259 @@
+// EVM chains (first: Redbelly). Data comes from our own indexer API (indexer/evm_indexer.py),
+// which reads a private node; the browser never talks to the node itself.
+import { idx } from './net.js';
+import { $, esc, fmt, ago, card, kv, stat, bar, errBox, icon } from './util.js';
+
+const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+  x: 'M7 7h13l-3-3M17 17H4l3 3', d: 'M4 19V5M4 19h16M8 15l3-4 3 2 5-6' };
+const ts = (s) => new Date(s * 1000);
+const when = (s) => {
+  const d = ts(s), f = (tz) => d.toLocaleString('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return `${f('Asia/Karachi')} PKT<br><span class="muted">${f('UTC')} UTC</span>`;
+};
+// big integer string → decimal text with up to `max` decimals, no trailing zeros
+export function units(raw, dec = 18, max = 4) {
+  let v; try { v = BigInt(String(raw ?? '0')); } catch { return '—'; }
+  const neg = v < 0n; if (neg) v = -v;
+  const base = 10n ** BigInt(dec ?? 0), whole = v / base, frac = v % base;
+  let f = dec ? frac.toString().padStart(dec, '0').slice(0, max).replace(/0+$/, '') : '';
+  if (!f && !whole && frac) f = '0'.repeat(max - 1) + '1', f = '<' + f; // tiny amounts
+  const w = whole.toLocaleString('en-US');
+  return (neg ? '-' : '') + (f.startsWith('<') ? '<0.' + f.slice(1) : w + (f ? '.' + f : ''));
+}
+const sh = (a, n = 6) => a ? `${a.slice(0, n + 2)}…${a.slice(-4)}` : '—';
+const addr = (c, a, me) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>` : `<a class="m" href="#/${c.id}/address/${a}" title="${a}">${sh(a)}</a>`;
+const txl = (c, h, n = 10) => `<a class="m" href="#/${c.id}/tx/${h}" title="${h}">${h.slice(0, n)}…${h.slice(-4)}</a>`;
+const blk = (c, n) => `<a class="m" href="#/${c.id}/block/${n}">${fmt(n)}</a>`;
+const ok = (s) => s === 0 ? '<span class="chip warn">failed</span>' : s === 1 ? '<span class="ok small">●</span>' : '';
+const METHODS = { '0xa9059cbb': 'transfer', '0x23b872dd': 'transferFrom', '0x095ea7b3': 'approve', '0x40c10f19': 'mint', '0x42842e0e': 'safeTransferFrom',
+  '0xd0e30db0': 'deposit', '0x2e1a7d4d': 'withdraw', '0x3593564c': 'execute', '0x7ff36ab5': 'swapExactETHForTokens', '0x38ed1739': 'swapExactTokensForTokens' };
+const method = (t) => t.created ? '<span class="chip">deploy</span>' : t.method ? `<span class="chip">${esc(METHODS[t.method] || t.method)}</span>` : '<span class="chip">transfer</span>';
+const status = (c) => idx(c, '/v1/status');
+
+function historyNote(c, s) {
+  if (!s || s.history_from <= 1) return '';
+  return card(`<div class="pad small"><b>History is still being filled.</b> <span class="muted">Blocks from ${fmt(s.history_from)} to now are indexed (${s.history_pct}% of the chain). Older activity shows up here as indexing continues; nothing needs a refresh.</span></div>`);
+}
+
+const txRow = (c, t, me) => `<tr><td>${ok(t.status)} ${txl(c, t.hash)}</td><td>${method(t)}</td><td>${blk(c, t.n)}</td>
+  <td>${addr(c, t.frm, me)}</td><td>${t.too ? addr(c, t.too, me) : t.created ? `<span class="muted small">new </span>${addr(c, t.created, me)}` : '—'}</td>
+  <td class="r m">${units(t.value)} <span class="muted small">${esc(c.symbol)}</span></td><td class="r muted" title="${ts(t.ts).toISOString()}">${ago(ts(t.ts))}</td></tr>`;
+const txHead = `<thead><tr><th scope="col" style="width:17%">Hash</th><th scope="col" style="width:11%">Method</th><th scope="col" style="width:10%">Block</th><th scope="col" style="width:16%">From</th><th scope="col" style="width:16%">To</th><th scope="col" style="width:18%" class="r">Value</th><th scope="col" style="width:12%" class="r">Age</th></tr></thead>`;
+const xferRow = (c, x, me) => `<tr><td>${txl(c, x.hash)}</td><td>${addr(c, x.frm, me)}</td><td>${addr(c, x.too, me)}</td>
+  <td class="r m">${x.kind === 'erc721' ? '#' + esc(x.value) : units(x.value, x.decimals ?? 18)}</td><td><a href="#/${c.id}/token/${x.token}">${esc(x.symbol || sh(x.token))}</a></td><td class="r muted">${ago(ts(x.ts))}</td></tr>`;
+const xferHead = `<thead><tr><th scope="col" style="width:20%">Tx</th><th scope="col" style="width:18%">From</th><th scope="col" style="width:18%">To</th><th scope="col" style="width:20%" class="r">Amount</th><th scope="col" style="width:12%">Token</th><th scope="col" style="width:12%" class="r">Age</th></tr></thead>`;
+
+/* ---------- overview ---------- */
+export async function evmOverview(ctx, badge) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `
+    <section class="hero">
+      <div class="hero-l">${badge}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · EVM</span><h1>${esc(c.name)}</h1>
+        <p class="sub">${esc(c.about || '')}</p></div></div>
+      <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span></div>
+    </section>
+    <div class="grid4" id="stats">${['Block height', 'Avg block time', 'Transactions', 'Indexed history'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
+    <div id="hist"></div>
+    <div class="grid2">
+      ${card(`<div class="sect row sb"><h2>Latest blocks</h2><a class="small" href="#/${c.id}/blocks">All blocks →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Height</th><th scope="col" style="width:20%" class="r">Txs</th><th scope="col" style="width:25%" class="r">Gas used</th><th scope="col" style="width:25%" class="r">Age</th></tr></thead><tbody id="eb"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
+      ${card(`<div class="sect row sb"><h2>Latest transactions</h2><a class="small" href="#/${c.id}/txs">All transactions →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Hash</th><th scope="col" style="width:40%">From → To</th><th scope="col" style="width:30%" class="r">Value</th></tr></thead><tbody id="et"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody></table></div>`)}
+    </div>
+    <div id="daily"></div>`;
+  idx(c, '/v1/daily?limit=30').then((j) => {
+    const d = j.days || []; if (!d.length || !ctx.current()) return;
+    const max = Math.max(1, ...d.map((x) => x.txs));
+    $('#daily').innerHTML = card(`<div class="sect row sb"><h2>Transactions per day</h2><span class="muted small">last ${d.length} days, UTC</span></div>
+      <div class="pad"><div class="dbars">${d.map((x) => `<span title="${x.day}: ${fmt(x.txs)} tx in ${fmt(x.blocks)} blocks" style="height:${Math.max(2, (x.txs / max) * 100)}%"></span>`).join('')}</div>
+      <div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
+  }).catch(() => {});
+  async function tick(first) {
+    try {
+      const [s, b, t] = await Promise.all([status(c), idx(c, '/v1/blocks?limit=8'), idx(c, '/v1/txs?limit=8')]);
+      if (!ctx.current()) return;
+      $('#hh').textContent = '#' + fmt(s.tip);
+      $('#stats').innerHTML = [
+        stat('Block height', fmt(s.tip), s.block_time ? `+1 every ~${s.block_time.toFixed(1)} s` : '&nbsp;', '', IC.h),
+        stat('Avg block time', s.block_time ? s.block_time.toFixed(1) + ' s' : '—', 'last 100 blocks', '', IC.t),
+        stat('Transactions', fmt(s.txs_indexed), s.txs_yesterday != null ? `${fmt(s.txs_yesterday)} yesterday · indexed` : 'indexed so far', '', IC.x),
+        stat('Indexed history', s.history_pct + '%', s.history_from > 1 ? `from block ${fmt(s.history_from)}` : 'complete, from block 1', bar(s.history_pct), IC.d),
+      ].join('');
+      if (first) $('#hist').innerHTML = historyNote(c, s);
+      $('#eb').innerHTML = b.blocks.map((x) => `<tr><td>${blk(c, x.n)}</td><td class="r">${x.txc}</td><td class="r muted">${fmt(x.gas_used)}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`).join('');
+      $('#et').innerHTML = t.txs.length ? t.txs.map((x) => `<tr><td>${ok(x.status)} ${txl(c, x.hash, 8)}</td><td class="small">${addr(c, x.frm)} → ${x.too ? addr(c, x.too) : '<span class="muted">new contract</span>'}</td><td class="r m">${units(x.value)} <span class="muted small">${esc(c.symbol)}</span></td></tr>`).join('') : '<tr><td colspan="3" class="muted">No transactions yet.</td></tr>';
+    } catch (e) { if (first) ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
+  }
+  await tick(true);
+  ctx.every(8000, () => tick(false));
+}
+
+/* ---------- blocks ---------- */
+export async function evmBlocks(ctx) {
+  const c = ctx.chain;
+  let onlyTx = false, low = null;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Blocks</h1><p class="sub">Every ${esc(c.name)} block, newest first.</p></div>
+    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-f="0">All</button><button type="button" role="tab" aria-selected="false" data-f="1">With transactions</button></div>
+    <form class="gotoh" id="goto"><label for="gh" class="sr">Go to block</label><input id="gh" inputmode="numeric" placeholder="Go to height"><button class="btn" type="submit">Go</button></form></div></div>
+    ${card(`<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:16%">Height</th><th scope="col" style="width:30%">Hash</th><th scope="col" style="width:10%" class="r">Txs</th><th scope="col" style="width:16%" class="r">Gas used</th><th scope="col" style="width:12%" class="r">Base fee</th><th scope="col" style="width:16%" class="r">Age</th></tr></thead><tbody id="bl"></tbody></table></div>
+    <div class="pad center"><button type="button" class="btn" id="more">Load older blocks</button></div>`)}`;
+  $('#goto').onsubmit = (e) => { e.preventDefault(); const h = $('#gh').value.trim(); if (/^\d+$/.test(h)) location.hash = `#/${c.id}/block/${h}`; };
+  const row = (x) => `<tr><td>${blk(c, x.n)}</td><td class="m muted">${sh(x.hash, 10)}</td><td class="r">${x.txc}</td><td class="r muted">${fmt(x.gas_used)}</td><td class="r muted">${x.base_fee ? units(x.base_fee, 9, 2) + ' gwei' : '—'}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`;
+  async function load(reset) {
+    const j = await idx(c, `/v1/blocks?limit=25${onlyTx ? '&nonempty=1' : ''}${!reset && low ? '&before=' + low : ''}`);
+    const html = j.blocks.map(row).join('');
+    if (reset) $('#bl').innerHTML = html || '<tr><td colspan="6" class="muted">No blocks.</td></tr>'; else $('#bl').insertAdjacentHTML('beforeend', html);
+    if (j.blocks.length) low = j.blocks[j.blocks.length - 1].n;
+    $('#more').hidden = j.blocks.length < 25;
+  }
+  ctx.main.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => {
+    onlyTx = b.dataset.f === '1'; low = null;
+    ctx.main.querySelectorAll('[data-f]').forEach((x) => x.setAttribute('aria-selected', x === b));
+    load(true).catch(() => {});
+  });
+  $('#more').onclick = async (e) => { e.target.disabled = true; await load(false).catch(() => {}); e.target.disabled = false; };
+  try { await load(true); } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
+}
+
+export async function evmBlock(ctx, n) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = card('<div class="pad muted">Loading block…</div>');
+  let j;
+  try { j = await idx(c, `/v1/block/${encodeURIComponent(n)}`); }
+  catch (e) {
+    const s = await status(c).catch(() => null);
+    ctx.main.innerHTML = card(`<div class="pad soon"><b>Block ${esc(n)} is not in the index</b><span class="muted">${s && +n > s.tip ? `The chain is at ${fmt(s.tip)}; this block is not made yet.` : s && +n < s.history_from ? `History is indexed from block ${fmt(s.history_from)} so far; older blocks are being added.` : 'Check the number and try again.'}</span><a class="btn" href="#/${c.id}/blocks">All blocks</a></div>`);
+    return;
+  }
+  if (!ctx.current()) return;
+  const b = j.block;
+  document.title = `Block ${fmt(b.n)} · ${c.name} · Vicky_Pulsican Explorer`;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Block <span class="m h1m">#${fmt(b.n)}</span></h1><p class="sub">${esc(c.name)} · chain ID ${esc(c.chainId)}</p></div>
+    <div class="row"><a class="btn" href="#/${c.id}/block/${b.n - 1}">← ${fmt(b.n - 1)}</a><a class="btn" href="#/${c.id}/block/${b.n + 1}">${fmt(b.n + 1)} →</a></div></div>
+    ${card(`<div class="pad">${kv('Height', fmt(b.n))}${kv('Hash', `<span class="m wrap">${esc(b.hash)}</span>`)}${kv('Time', when(b.ts))}
+      ${kv('Transactions', fmt(b.txc))}${kv('Gas used', `${fmt(b.gas_used)} <span class="muted">of ${fmt(b.gas_limit)} (${b.gas_limit ? ((b.gas_used / b.gas_limit) * 100).toFixed(2) : 0}%)</span>`)}
+      ${b.base_fee ? kv('Base fee', units(b.base_fee, 9, 4) + ' gwei') : ''}${b.miner ? kv('Fee recipient', addr(c, b.miner)) : ''}</div>`)}
+    ${card(`<div class="sect"><h2>Transactions (${j.txs.length})</h2></div>${j.txs.length ? `<div class="tw"><table class="t">${txHead}<tbody>${j.txs.map((t) => txRow(c, t)).join('')}</tbody></table></div>` : '<div class="pad muted">No transactions in this block.</div>'}`)}`;
+}
+
+/* ---------- transactions ---------- */
+export async function evmTxs(ctx) {
+  const c = ctx.chain;
+  let low = null;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Transactions</h1><p class="sub">Latest ${esc(c.name)} transactions, newest first.</p></div></div>
+    ${card(`<div class="tw"><table class="t">${txHead}<tbody id="tl"></tbody></table></div><div class="pad center"><button type="button" class="btn" id="more">Load older</button></div>`)}`;
+  async function load() {
+    const j = await idx(c, `/v1/txs?limit=25${low ? '&before=' + low : ''}`);
+    $('#tl').insertAdjacentHTML('beforeend', j.txs.map((t) => txRow(c, t)).join(''));
+    if (j.txs.length) { const l = j.txs[j.txs.length - 1]; low = `${l.n}:${l.i}`; }
+    $('#more').hidden = j.txs.length < 25;
+  }
+  $('#more').onclick = async (e) => { e.target.disabled = true; await load().catch(() => {}); e.target.disabled = false; };
+  try { await load(); } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
+}
+
+export async function evmTx(ctx, hash) {
+  const c = ctx.chain, h = hash.toLowerCase().startsWith('0x') ? hash.toLowerCase() : '0x' + hash.toLowerCase();
+  ctx.main.innerHTML = card('<div class="pad muted">Loading transaction…</div>');
+  let j;
+  try { j = await idx(c, `/v1/tx/${h}`); }
+  catch { ctx.main.innerHTML = card(`<div class="pad soon"><b>Transaction not found</b><span class="muted m wrap">${esc(h)}</span><a class="btn" href="#/${c.id}/txs">All transactions</a></div>`); return; }
+  if (!ctx.current()) return;
+  const t = j.tx || {};
+  document.title = `Tx ${h.slice(0, 10)}… · ${c.name} · Vicky_Pulsican Explorer`;
+  const st = j.pending ? '<span class="chip warn">pending</span>' : t.status === 1 ? '<span class="chip">✓ Success</span>' : t.status === 0 ? '<span class="chip warn">✕ Failed</span>' : '—';
+  const input = j.input && j.input !== '0x' ? j.input : '';
+  ctx.main.innerHTML = `<div class="head"><div><h1>Transaction</h1><p class="sub m wrap">${esc(h)}</p></div></div>
+    ${card(`<div class="pad">${kv('Status', st)}${t.n != null ? kv('Block', blk(c, t.n)) : ''}${t.ts ? kv('Time', when(t.ts)) : ''}
+      ${kv('From', `<a class="m wrap" href="#/${c.id}/address/${t.frm}">${esc(t.frm || '')}</a>`)}
+      ${kv(t.created ? 'Contract created' : 'To', t.created ? `<a class="m wrap" href="#/${c.id}/address/${t.created}">${esc(t.created)}</a>` : t.too ? `<a class="m wrap" href="#/${c.id}/address/${t.too}">${esc(t.too)}</a>` : '—')}
+      ${kv('Value', `${units(t.value, 18, 8)} ${esc(c.symbol)}`)}${kv('Fee', `${units(t.fee, 18, 8)} ${esc(c.symbol)}`)}
+      ${kv('Gas used', fmt(t.gas_used || 0) + (j.gas ? ` <span class="muted">of ${fmt(parseInt(j.gas, 16))} limit</span>` : ''))}
+      ${j.gas_price ? kv('Gas price', units(BigInt(j.gas_price).toString(), 9, 4) + ' gwei') : ''}${j.nonce ? kv('Nonce', fmt(parseInt(j.nonce, 16))) : ''}
+      ${kv('Method', method(t))}</div>`)}
+    ${j.transfers.length ? card(`<div class="sect"><h2>Token transfers (${j.transfers.length})</h2></div><div class="tw"><table class="t">${xferHead}<tbody>${j.transfers.map((x) => xferRow(c, x)).join('')}</tbody></table></div>`) : ''}
+    ${j.logs.length ? card(`<details class="pad"><summary><b>Event logs (${j.logs.length})</b></summary>${j.logs.map((l, i) => `<div class="kvs small"><div class="kv"><span>#${i} address</span><b><a class="m" href="#/${c.id}/address/${l.address.toLowerCase()}">${esc(l.address)}</a></b></div>${l.topics.map((tp, k) => `<div class="kv"><span>topic ${k}</span><b class="m wrap">${esc(tp)}</b></div>`).join('')}<div class="kv"><span>data</span><b class="m wrap">${esc(l.data)}</b></div></div>`).join('')}</details>`) : ''}
+    ${input ? card(`<details class="pad"><summary><b>Input data</b> <span class="muted small">${(input.length - 2) / 2} bytes</span></summary><pre class="code wrap">${esc(input)}</pre></details>`) : ''}`;
+}
+
+/* ---------- address ---------- */
+export async function evmAddress(ctx, a) {
+  const c = ctx.chain;
+  a = a.toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(a)) { ctx.main.innerHTML = card('<div class="pad err">That is not an address.</div>'); return; }
+  ctx.main.innerHTML = card('<div class="pad muted">Loading address…</div>');
+  let j, s;
+  try { [j, s] = await Promise.all([idx(c, `/v1/address/${a}?limit=25`), status(c).catch(() => null)]); }
+  catch (e) { ctx.main.innerHTML = errBox(e); return; }
+  if (!ctx.current()) return;
+  document.title = `${sh(a)} · ${c.name} · Vicky_Pulsican Explorer`;
+  const tok = j.token;
+  ctx.main.innerHTML = `<div class="head"><div><h1>${j.contract ? (tok ? esc(tok.name || 'Token') : 'Contract') : 'Address'}</h1><p class="sub m wrap">${esc(a)} <button type="button" class="btn sm" id="cp">Copy</button></p></div></div>
+    <div class="grid4">
+      ${stat('Balance', j.balance == null ? '—' : units(j.balance, 18, 4), j.balance == null ? 'node busy, try again' : esc(c.symbol))}
+      ${stat('Transactions', fmt(j.tx_count), j.first_block ? `first seen in block ${fmt(j.first_block)}` : 'none indexed')}
+      ${stat('Type', j.contract ? (tok ? (tok.kind === 'erc721' ? 'NFT contract' : 'Token contract') : 'Contract') : 'Wallet', j.contract ? 'has code' : j.balance == null ? '&nbsp;' : `nonce ${fmt(j.nonce)}`)}
+      ${tok ? stat('Token', esc(tok.symbol || '—'), `${fmt(tok.xfers)} transfers`) : stat('Tokens', '<span id="tokn"><span class="sk sm"></span></span>', 'held')}
+    </div>
+    ${historyNote(c, s)}
+    ${tok ? card(`<div class="pad row sb"><span>This is the <b>${esc(tok.name || tok.symbol || 'token')}</b> contract.</span><a class="btn" href="#/${c.id}/token/${a}">Token page →</a></div>`) : ''}
+    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-tab="txs">Transactions</button><button type="button" role="tab" aria-selected="false" data-tab="xf">Token transfers</button><button type="button" role="tab" aria-selected="false" data-tab="tk">Tokens</button></div></div>
+    <div id="tab"></div>`;
+  $('#cp').onclick = (e) => { navigator.clipboard?.writeText(a); e.target.textContent = 'Copied'; };
+  let tokens = null;
+  const loadTokens = () => tokens || (tokens = idx(c, `/v1/address/${a}/tokens`).then((x) => x.tokens).catch(() => []));
+  if (!tok) loadTokens().then((t) => { const el = $('#tokn'); if (el) el.textContent = fmt(t.length); });
+  const tabs = {
+    async txs() {
+      let cur = j.txs.length ? `${j.txs[j.txs.length - 1].n}:${j.txs[j.txs.length - 1].i}` : null;
+      $('#tab').innerHTML = card(j.txs.length ? `<div class="tw"><table class="t">${txHead}<tbody id="atx">${j.txs.map((t) => txRow(c, t, a)).join('')}</tbody></table></div><div class="pad center"><button type="button" class="btn" id="more" ${j.txs.length < 25 ? 'hidden' : ''}>Load older</button></div>` : '<div class="pad muted">No transactions indexed for this address.</div>');
+      const m = $('#more'); if (m) m.onclick = async () => {
+        m.disabled = true;
+        const x = await idx(c, `/v1/address/${a}?limit=25&before=${cur}`).catch(() => null);
+        if (x?.txs.length) { $('#atx').insertAdjacentHTML('beforeend', x.txs.map((t) => txRow(c, t, a)).join('')); const l = x.txs[x.txs.length - 1]; cur = `${l.n}:${l.i}`; }
+        m.hidden = !x || x.txs.length < 25; m.disabled = false;
+      };
+    },
+    async xf() {
+      $('#tab').innerHTML = card('<div class="pad muted">Loading…</div>');
+      const x = await idx(c, `/v1/address/${a}/transfers?limit=50`).catch(() => ({ transfers: [] }));
+      $('#tab').innerHTML = card(x.transfers.length ? `<div class="tw"><table class="t">${xferHead}<tbody>${x.transfers.map((r) => xferRow(c, r, a)).join('')}</tbody></table></div>` : '<div class="pad muted">No token transfers indexed for this address.</div>');
+    },
+    async tk() {
+      $('#tab').innerHTML = card('<div class="pad muted">Loading…</div>');
+      const t = await loadTokens();
+      $('#tab').innerHTML = card(t.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:40%">Token</th><th scope="col" style="width:30%">Contract</th><th scope="col" style="width:30%" class="r">Balance</th></tr></thead><tbody>${t.map((k) => `<tr><td><a href="#/${c.id}/token/${k.a}"><b>${esc(k.symbol || '?')}</b></a> <span class="muted small">${esc(k.name || '')}</span></td><td>${addr(c, k.a)}</td><td class="r m">${units(k.balance, k.decimals ?? 18)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="pad muted">No ERC-20 balances found.</div>');
+    },
+  };
+  ctx.main.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
+    ctx.main.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-selected', x === b));
+    tabs[b.dataset.tab]();
+  });
+  tabs.txs();
+}
+
+/* ---------- tokens ---------- */
+export async function evmTokens(ctx) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Tokens</h1><p class="sub">ERC-20 and NFT contracts seen on ${esc(c.name)}, by number of transfers.</p></div></div><div id="tl">${card('<div class="pad muted">Loading…</div>')}</div>`;
+  try {
+    const j = await idx(c, '/v1/tokens?limit=100');
+    $('#tl').innerHTML = card(j.tokens.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:6%">#</th><th scope="col" style="width:34%">Token</th><th scope="col" style="width:12%">Type</th><th scope="col" style="width:22%">Contract</th><th scope="col" style="width:12%" class="r">Transfers</th><th scope="col" style="width:14%" class="r">First block</th></tr></thead><tbody>
+      ${j.tokens.map((k, i) => `<tr><td class="muted">${i + 1}</td><td><a href="#/${c.id}/token/${k.a}"><b>${esc(k.symbol || '?')}</b></a> <span class="muted small">${esc(k.name || '')}</span></td><td><span class="chip">${k.kind === 'erc721' ? 'NFT' : 'ERC-20'}</span></td><td>${addr(c, k.a)}</td><td class="r">${fmt(k.xfers)}</td><td class="r">${blk(c, k.first_n)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="pad muted">No tokens indexed yet.</div>');
+  } catch (e) { $('#tl').innerHTML = errBox(e); }
+}
+
+export async function evmToken(ctx, a) {
+  const c = ctx.chain;
+  a = a.toLowerCase();
+  ctx.main.innerHTML = card('<div class="pad muted">Loading token…</div>');
+  let j;
+  try { j = await idx(c, `/v1/token/${a}?limit=50`); }
+  catch { ctx.main.innerHTML = card(`<div class="pad soon"><b>Not a token we have seen</b><span class="muted">No transfers of this contract are indexed yet.</span><a class="btn" href="#/${c.id}/address/${a}">Open as address</a></div>`); return; }
+  if (!ctx.current()) return;
+  const k = j.token;
+  document.title = `${k.symbol || 'Token'} · ${c.name} · Vicky_Pulsican Explorer`;
+  ctx.main.innerHTML = `<div class="head"><div><h1>${esc(k.name || k.symbol || 'Token')} <span class="muted">${esc(k.symbol || '')}</span></h1><p class="sub m wrap"><a href="#/${c.id}/address/${a}">${esc(a)}</a></p></div></div>
+    <div class="grid4">${stat('Type', k.kind === 'erc721' ? 'NFT (ERC-721)' : 'ERC-20', '&nbsp;')}${stat('Decimals', k.decimals ?? '—', '&nbsp;')}${stat('Transfers', fmt(k.xfers), 'indexed')}${stat('First seen', fmt(k.first_n), 'block')}</div>
+    ${card(`<div class="sect"><h2>Latest transfers</h2></div><div class="tw"><table class="t">${xferHead}<tbody>${j.transfers.map((x) => xferRow(c, { ...x, symbol: k.symbol, decimals: k.decimals, kind: k.kind })).join('')}</tbody></table></div>`)}`;
+}
+
+export const evmBlockTime = (c) => status(c).then((s) => s.block_time);
