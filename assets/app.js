@@ -13,6 +13,7 @@ import { viewHome } from './home.js';
 import { openDelegate, connectKeplr, walletOf, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens, evmToken, evmBlockTime } from './evm.js';
+import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
@@ -31,7 +32,9 @@ const PAGES = [
 
 // EVM chains have their own, shorter menu
 const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'endpoints'];
-const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens');
+const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'endpoints'];
+const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens');
+const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate';
 let route = { chain: CHAINS[0], page: 'overview' };
 
 function parse() {
@@ -104,7 +107,7 @@ async function renderStatus() {
   const st = !h.at ? ['wait', 'Checking'] : ok ? ['live', 'Healthy'] : any ? ['wait', 'Degraded'] : ['bad', 'Offline'];
   const next = h.at ? Math.max(0, 60 - Math.round((Date.now() - h.at) / 1000)) : null;
   let bt = '';
-  try { bt = (await (c.kind === 'evm' ? evmBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {}
+  try { bt = (await (c.kind === 'evm' ? evmBlockTime(c) : c.kind === 'substrate' ? subBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {}
   el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b><small>${bt ? `avg block ${bt} · ` : ''}${next !== null ? `next check ${next}s` : ''}</small></span>`;
 }
 setInterval(renderStatus, 1000);
@@ -225,7 +228,7 @@ async function viewOverview(ctx) {
 
 function viewEndpoints() {
   const c = route.chain, h = health(c), want = pinned(c), wRpc = pinnedKind(c, 'rpc'), wApi = pinnedKind(c, 'api');
-  if (c.kind === 'evm') {
+  if (indexed(c)) {
     const host = (u) => { try { return new URL(u).host; } catch { return '—'; } };
     main().innerHTML = `<div class="head"><div><h1>Endpoints</h1><p class="sub">${esc(c.name)} data in this explorer comes from our indexer, which reads our own archive node. The node itself is not public.</p></div><div class="row"><button type="button" class="btn" id="reprobe">Check again</button></div></div>
       ${card(`<div class="tw"><table class="t wide"><thead><tr><th scope="col" style="width:30%">Source</th><th scope="col" style="width:30%">Indexer API</th><th scope="col" style="width:16%">Status</th><th scope="col" style="width:14%" class="r">Height</th><th scope="col" style="width:10%" class="r">Latency</th></tr></thead><tbody>
@@ -276,6 +279,12 @@ function go() {
   const ctx = { chain: r.chain, main: main(), current: () => route === r,
     every: (ms, fn) => { const id = setInterval(() => { if (route !== r) return clearInterval(id); fn().catch(() => {}); }, ms); } };
   if (r.page === 'home') return viewHome(ctx);
+  if (r.chain.kind === 'substrate') {
+    if (r.sub === 'block') return subBlock(ctx, r.arg);
+    if (r.sub === 'tx') return subExtrinsic(ctx, r.arg);
+    if (r.sub === 'account' || r.sub === 'validator') return subAccount(ctx, r.arg);
+    return ({ overview: () => subOverview(ctx, badge(r.chain, 'xl')), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+  }
   if (r.chain.kind === 'evm') {
     if (r.sub === 'block') return evmBlock(ctx, r.arg);
     if (r.sub === 'tx') return evmTx(ctx, r.arg);
@@ -305,6 +314,14 @@ $('#search').onsubmit = async (e) => {
   e.preventDefault();
   const q = $('#q').value.trim(), c = route.chain;
   if (!q) return;
+  if (c.kind === 'substrate') {
+    const go2 = (h) => { location.hash = h; $('#q').value = ''; };
+    if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
+    if (/^\d+-\d+$/.test(q) || /^0x[0-9a-fA-F]{64}$/.test(q)) return go2(`#/${c.id}/tx/${q.toLowerCase()}`);
+    if (/^[1-9A-HJ-NP-Za-km-z]{45,50}$/.test(q)) return go2(`#/${c.id}/account/${q}`);
+    say('Type a block number, an extrinsic (block-index) or an account address.');
+    return;
+  }
   if (c.kind === 'evm') {
     const go2 = (h) => { location.hash = h; $('#q').value = ''; };
     if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
@@ -345,7 +362,7 @@ $('#search').onsubmit = async (e) => {
     const t = q.value.trim(), c = route.chain, my = ++seq, low = t.toLowerCase(), out = [];
     if (!t) { close(); return; }
     if (/^\d+$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/block/${t}`, html: `Block <b>#${fmt(+t)}</b>`, meta: c.name, ico: icon('M21 16V8l-9-5-9 5v8l9 5 9-5z', 16) });
-    const evm = c.kind === 'evm';
+    const evm = indexed(c);
     if (evm && /^0x[0-9A-Fa-f]{40}$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/address/${t.toLowerCase()}`, html: `Address <b>${esc(t.slice(0, 12))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
     if (/^(0x)?[0-9A-Fa-f]{64}$/.test(t)) out.push({ group: 'Go to', href: evm ? `#/${c.id}/tx/0x${t.replace(/^0x/, '').toLowerCase()}` : `#/${c.id}/tx/${t.replace(/^0x/, '').toUpperCase()}`, html: `Transaction <b>${esc(t.slice(0, 10))}…</b>`, meta: c.name, ico: icon('M7 7h13l-3-3M17 17H4l3 3', 16) });
     if (!evm && t.startsWith(c.prefix + 'valoper1')) out.push({ group: 'Go to', href: `#/${c.id}/validator/${t}`, html: `Validator <b>${esc(t.slice(0, 18))}…</b>`, meta: c.name, ico: icon('M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 16) });

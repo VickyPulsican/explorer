@@ -1,0 +1,168 @@
+// Substrate chains (first: Humanode). Data from our own indexer API (indexer/substrate_indexer.py),
+// which reads a private node. The node is pruned, so history starts where the indexer started.
+import { idx } from './net.js';
+import { $, esc, fmt, ago, card, kv, stat, bar, errBox, avatar } from './util.js';
+import { units } from './evm.js';
+
+const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+  v: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4', e: 'M4 4h16v16H4zM4 10h16M10 4v16' };
+const ts = (s) => new Date(s * 1000);
+const when = (s) => { const d = ts(s), f = (tz) => d.toLocaleString('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }); return `${f('Asia/Karachi')} PKT<br><span class="muted">${f('UTC')} UTC</span>`; };
+const sh = (a) => a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—';
+const acc = (c, a, me) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`;
+const named = (c, a) => { const n = c.names?.[a]; return n ? `<a class="who" href="#/${c.id}/account/${a}">${avatar(n)}${esc(n)}</a>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`; };
+const blk = (c, n) => `<a class="m" href="#/${c.id}/block/${n}">${fmt(n)}</a>`;
+const xl = (c, x) => `<a class="m" href="#/${c.id}/tx/${x.n}-${x.i}">${fmt(x.n)}-${x.i}</a>`;
+const ok = (s) => s === 0 ? '<span class="chip warn">failed</span>' : s === 1 ? '<span class="ok small">●</span>' : '';
+const amt = (c, v) => `${units(v, c.decimals, 4)} <span class="muted small">${esc(c.symbol)}</span>`;
+const status = (c) => idx(c, '/v1/status');
+const sinceNote = (c, s) => s?.indexed_from ? card(`<div class="pad small"><b>History starts at block ${fmt(s.indexed_from)}.</b> <span class="muted">Our ${esc(c.name)} node keeps only recent chain state, so this explorer records everything from the moment its indexer started, and keeps it from then on.</span></div>`) : '';
+const left = (ms) => { if (!ms) return null; const s = (ms - Date.now()) / 1000; if (s <= 0) return 'expired'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} d ${h} h` : `${h} h ${Math.floor(s % 3600 / 60)} m`; };
+
+function valTable(c, vs, tip) {
+  const rows = vs.map((v, i) => {
+    const exp = left(v.bioauth_expires), soon = v.bioauth_expires && v.bioauth_expires - Date.now() < 86400000;
+    const behind = v.last_block ? tip - v.last_block : null;
+    const st = v.disabled ? '<span class="chip warn">disabled</span>' : behind !== null && behind > 900 ? '<span class="chip warn">no blocks lately</span>' : '<span class="chip">active</span>';
+    return `<tr><td class="muted">${i + 1}</td><td>${named(c, v.address)}</td><td class="r">${fmt(v.blocks_1h || 0)}</td>
+      <td class="r muted">${v.last_block ? blk(c, v.last_block) : '—'}</td>
+      <td class="r">${exp ? `<span class="${soon ? 'warn' : ''}">${exp}</span>` : '<span class="muted small">fixed set</span>'}</td><td class="r">${st}</td></tr>`;
+  }).join('');
+  return `<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:5%">#</th><th scope="col" style="width:35%">Validator</th><th scope="col" style="width:14%" class="r">Blocks, last hour</th><th scope="col" style="width:14%" class="r">Last block</th><th scope="col" style="width:16%" class="r">Bioauth left</th><th scope="col" style="width:16%" class="r">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+const xRow = (c, x, me) => `<tr><td>${ok(x.ok)} ${xl(c, x)}</td><td><span class="chip">${esc(x.module)}.${esc(x.call)}</span></td><td>${acc(c, x.signer, me)}</td><td class="r muted">${x.fee ? amt(c, x.fee) : '—'}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`;
+const xHead = `<thead><tr><th scope="col" style="width:18%">Extrinsic</th><th scope="col" style="width:30%">Call</th><th scope="col" style="width:20%">Signer</th><th scope="col" style="width:18%" class="r">Fee</th><th scope="col" style="width:14%" class="r">Age</th></tr></thead>`;
+const tRow = (c, t, me) => `<tr><td>${blk(c, t.n)}</td><td>${acc(c, t.frm, me)}</td><td>${acc(c, t.too, me)}</td><td class="r m">${amt(c, t.amount)}</td><td class="r muted">${ago(ts(t.ts))}</td></tr>`;
+const tHead = `<thead><tr><th scope="col" style="width:16%">Block</th><th scope="col" style="width:24%">From</th><th scope="col" style="width:24%">To</th><th scope="col" style="width:22%" class="r">Amount</th><th scope="col" style="width:14%" class="r">Age</th></tr></thead>`;
+
+export async function subOverview(ctx, badge) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `
+    <section class="hero"><div class="hero-l">${badge}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · Substrate</span><h1>${esc(c.name)}</h1><p class="sub">${esc(c.about || '')}</p></div></div>
+      <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">finalized block</span></div></section>
+    <div class="grid4" id="stats">${['Finalized block', 'Session / epoch', 'Validators', 'Total supply'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
+    <div class="grid2">
+      ${card(`<div class="sect row sb"><h2>Latest blocks</h2><a class="small" href="#/${c.id}/blocks">All blocks →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:22%">Block</th><th scope="col" style="width:40%">Author</th><th scope="col" style="width:14%" class="r">Signed</th><th scope="col" style="width:24%" class="r">Age</th></tr></thead><tbody id="sb"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
+      ${card(`<div class="sect row sb"><h2>Latest transfers</h2><a class="small" href="#/${c.id}/txs">All activity →</a></div><div class="tw"><table class="t">${tHead}<tbody id="st"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody></table></div>`)}
+    </div>
+    ${card(`<div class="sect row sb"><h2>Validator risk monitor</h2><a class="small" href="#/${c.id}/validators">All validators →</a></div><div id="sv"><div class="pad muted">Loading…</div></div>`)}
+    <div id="since"></div>`;
+  async function tick(first) {
+    try {
+      const [s, b, t, v] = await Promise.all([status(c), idx(c, '/v1/blocks?limit=8'), idx(c, '/v1/transfers?limit=8'), first ? idx(c, '/v1/validators') : Promise.resolve(null)]);
+      if (!ctx.current()) return;
+      $('#hh').textContent = '#' + fmt(s.tip);
+      $('#stats').innerHTML = [
+        stat('Finalized block', fmt(s.tip), s.block_time ? `+1 every ~${s.block_time.toFixed(1)} s` : '&nbsp;', '', IC.h),
+        stat('Session / epoch', `${fmt(s.session ?? 0)}`, `epoch ${fmt(s.epoch ?? 0)}`, '', IC.t),
+        stat('Validators', fmt(s.validators), `${fmt(s.bioauthed ?? 0)} with active bioauth`, s.validators ? bar((s.bioauthed / s.validators) * 100) : '', IC.v),
+        stat('Total supply', s.issuance ? units(s.issuance, c.decimals, 0) : '—', esc(c.symbol), '', IC.e),
+      ].join('');
+      $('#sb').innerHTML = b.blocks.map((x) => `<tr><td>${blk(c, x.n)}</td><td>${x.author ? named(c, x.author) : '—'}</td><td class="r">${x.signed}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`).join('');
+      $('#st').innerHTML = t.transfers.length ? t.transfers.map((x) => tRow(c, x)).join('') : '<tr><td colspan="5" class="muted">No transfers since the indexer started.</td></tr>';
+      if (v) { const risky = [...v.validators].sort((a, b) => (a.bioauth_expires || 9e15) - (b.bioauth_expires || 9e15)).slice(0, 8); $('#sv').innerHTML = valTable(c, risky, s.tip) + '<p class="pad small muted">Sorted by bioauth time left. A validator whose bioauth expires leaves the set until it scans again.</p>'; }
+      if (first) $('#since').innerHTML = sinceNote(c, s);
+    } catch (e) { if (first) ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
+  }
+  await tick(true);
+  ctx.every(8000, () => tick(false));
+}
+
+export async function subValidators(ctx) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Validators</h1><p class="sub">The current ${esc(c.name)} validator set, its bioauth time left and blocks made in the last hour.</p></div></div><div id="vl">${card('<div class="pad muted">Loading…</div>')}</div>`;
+  try {
+    const [v, s] = await Promise.all([idx(c, '/v1/validators'), status(c)]);
+    $('#vl').innerHTML = card(valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`;
+  } catch (e) { $('#vl').innerHTML = errBox(e); }
+}
+
+export async function subBlocks(ctx) {
+  const c = ctx.chain;
+  let only = false, low = null;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Blocks</h1><p class="sub">Finalized ${esc(c.name)} blocks, newest first.</p></div>
+    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-f="0">All</button><button type="button" role="tab" aria-selected="false" data-f="1">With signed extrinsics</button></div></div></div>
+    ${card(`<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:18%">Block</th><th scope="col" style="width:34%">Author</th><th scope="col" style="width:12%" class="r">Extrinsics</th><th scope="col" style="width:12%" class="r">Events</th><th scope="col" style="width:10%" class="r">Signed</th><th scope="col" style="width:14%" class="r">Age</th></tr></thead><tbody id="bl"></tbody></table></div><div class="pad center"><button type="button" class="btn" id="more">Load older</button></div>`)}`;
+  const row = (x) => `<tr><td>${blk(c, x.n)}</td><td>${x.author ? named(c, x.author) : '—'}</td><td class="r">${x.xc}</td><td class="r muted">${x.ec}</td><td class="r">${x.signed}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`;
+  async function load(reset) {
+    const j = await idx(c, `/v1/blocks?limit=25${only ? '&nonempty=1' : ''}${!reset && low ? '&before=' + low : ''}`);
+    const h = j.blocks.map(row).join('');
+    if (reset) $('#bl').innerHTML = h || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>'; else $('#bl').insertAdjacentHTML('beforeend', h);
+    if (j.blocks.length) low = j.blocks[j.blocks.length - 1].n;
+    $('#more').hidden = j.blocks.length < 25;
+  }
+  ctx.main.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { only = b.dataset.f === '1'; low = null; ctx.main.querySelectorAll('[data-f]').forEach((x) => x.setAttribute('aria-selected', x === b)); load(true).catch(() => {}); });
+  $('#more').onclick = async (e) => { e.target.disabled = true; await load(false).catch(() => {}); e.target.disabled = false; };
+  try { await load(true); } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
+}
+
+export async function subBlock(ctx, n) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = card('<div class="pad muted">Loading block…</div>');
+  let j;
+  try { j = await idx(c, `/v1/block/${encodeURIComponent(n)}`); }
+  catch { const s = await status(c).catch(() => null); ctx.main.innerHTML = card(`<div class="pad soon"><b>Block ${esc(n)} is not in our index</b><span class="muted">${s && +n < s.indexed_from ? `Our history starts at block ${fmt(s.indexed_from)}.` : s && +n > s.tip ? `The chain is at ${fmt(s.tip)}.` : ''}</span><a class="btn" href="#/${c.id}/blocks">All blocks</a></div>`); return; }
+  if (!ctx.current()) return;
+  const b = j.block;
+  document.title = `Block ${fmt(b.n)} · ${c.name} · Vicky_Pulsican Explorer`;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Block <span class="m h1m">#${fmt(b.n)}</span></h1><p class="sub">${esc(c.name)}</p></div>
+    <div class="row"><a class="btn" href="#/${c.id}/block/${b.n - 1}">← ${fmt(b.n - 1)}</a><a class="btn" href="#/${c.id}/block/${b.n + 1}">${fmt(b.n + 1)} →</a></div></div>
+    ${card(`<div class="pad">${kv('Block', fmt(b.n))}${kv('Hash', `<span class="m wrap">${esc(b.hash)}</span>`)}${kv('Time', when(b.ts))}${kv('Author', b.author ? named(c, b.author) : '—')}${kv('Extrinsics', `${fmt(b.xc)} <span class="muted">(${fmt(b.signed)} signed)</span>`)}${kv('Events', fmt(b.ec))}</div>`)}
+    ${card(`<div class="sect"><h2>Signed extrinsics (${j.extrinsics.length})</h2></div>${j.extrinsics.length ? `<div class="tw"><table class="t">${xHead}<tbody>${j.extrinsics.map((x) => xRow(c, x)).join('')}</tbody></table></div>` : '<div class="pad muted">Only the inherent ones (timestamp and the like).</div>'}`)}
+    ${j.transfers.length ? card(`<div class="sect"><h2>Transfers (${j.transfers.length})</h2></div><div class="tw"><table class="t">${tHead}<tbody>${j.transfers.map((t) => tRow(c, t)).join('')}</tbody></table></div>`) : ''}`;
+}
+
+export async function subActivity(ctx) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Activity</h1><p class="sub">Signed extrinsics and ${esc(c.symbol)} transfers, newest first.</p></div>
+    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-k="x">Extrinsics</button><button type="button" role="tab" aria-selected="false" data-k="t">Transfers</button></div></div></div><div id="al"></div>`;
+  async function show(k) {
+    let cur = null;
+    $('#al').innerHTML = card(`<div class="tw"><table class="t">${k === 'x' ? xHead : tHead}<tbody id="ab"></tbody></table></div><div class="pad center"><button type="button" class="btn" id="more">Load older</button></div>`);
+    async function load() {
+      const j = await idx(c, k === 'x' ? `/v1/extrinsics?limit=25${cur ? '&before=' + cur : ''}` : `/v1/transfers?limit=25${cur ? '&before=' + cur : ''}`);
+      const list = k === 'x' ? j.extrinsics : j.transfers;
+      $('#ab').insertAdjacentHTML('beforeend', list.length ? list.map((x) => k === 'x' ? xRow(c, x) : tRow(c, x)).join('') : (cur ? '' : '<tr><td colspan="5" class="muted">Nothing since the indexer started.</td></tr>'));
+      if (list.length) { const l = list[list.length - 1]; cur = `${l.n}:${k === 'x' ? l.i : l.ei}`; }
+      $('#more').hidden = list.length < 25;
+    }
+    $('#more').onclick = async (e) => { e.target.disabled = true; await load().catch(() => {}); e.target.disabled = false; };
+    await load();
+  }
+  ctx.main.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-k]').forEach((x) => x.setAttribute('aria-selected', x === b)); show(b.dataset.k).catch(() => {}); });
+  try { await show('x'); } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
+}
+
+export async function subExtrinsic(ctx, key) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = card('<div class="pad muted">Loading…</div>');
+  let j;
+  try { j = await idx(c, `/v1/extrinsic/${encodeURIComponent(key)}`); }
+  catch { ctx.main.innerHTML = card(`<div class="pad soon"><b>Extrinsic not in our index</b><span class="muted m wrap">${esc(key)}</span><a class="btn" href="#/${c.id}/txs">All activity</a></div>`); return; }
+  const x = j.extrinsic;
+  let args = []; try { args = JSON.parse(x.args || '[]'); } catch {}
+  ctx.main.innerHTML = `<div class="head"><div><h1>Extrinsic <span class="m h1m">${fmt(x.n)}-${x.i}</span></h1><p class="sub m wrap">${esc(x.hash || '')}</p></div></div>
+    ${card(`<div class="pad">${kv('Status', x.ok === 1 ? '<span class="chip">✓ Success</span>' : x.ok === 0 ? '<span class="chip warn">✕ Failed</span>' : '—')}${kv('Block', blk(c, x.n))}${kv('Time', when(x.ts))}
+      ${kv('Call', `<span class="chip">${esc(x.module)}.${esc(x.call)}</span>`)}${kv('Signer', `<a class="m wrap" href="#/${c.id}/account/${x.signer}">${esc(x.signer)}</a>`)}${kv('Fee', x.fee ? amt(c, x.fee) : '—')}
+      ${args.map((a) => kv(esc(a.name || 'arg'), `<span class="m wrap">${esc(typeof a.value === 'object' ? JSON.stringify(a.value) : a.value)}</span>`)).join('')}</div>`)}
+    ${j.transfers.length ? card(`<div class="sect"><h2>Transfers</h2></div><div class="tw"><table class="t">${tHead}<tbody>${j.transfers.map((t) => tRow(c, t)).join('')}</tbody></table></div>`) : ''}`;
+}
+
+export async function subAccount(ctx, a) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = card('<div class="pad muted">Loading account…</div>');
+  let j;
+  try { j = await idx(c, `/v1/account/${encodeURIComponent(a)}`); }
+  catch (e) { ctx.main.innerHTML = card(`<div class="pad err">Could not load this account (${esc(e.message || e)}).</div>`); return; }
+  if (!ctx.current()) return;
+  const v = j.validator, exp = v && left(v.bioauth_expires);
+  ctx.main.innerHTML = `<div class="head"><div><h1>${c.names?.[a] ? esc(c.names[a]) : v ? 'Validator' : 'Account'}</h1><p class="sub m wrap">${esc(a)}</p></div></div>
+    <div class="grid4">${stat('Free balance', j.free ? units(j.free, c.decimals, 4) : '—', esc(c.symbol))}${stat('Reserved / frozen', j.reserved ? `${units(j.reserved, c.decimals, 2)} / ${units(j.frozen || '0', c.decimals, 2)}` : '—', esc(c.symbol))}
+      ${stat('Role', v ? 'Validator' : 'Account', v ? (exp ? `bioauth ${exp} left` : 'fixed set') : `nonce ${fmt(j.nonce || 0)}`)}${stat('Blocks authored', fmt(j.blocks_authored), j.last_block ? `last ${fmt(j.last_block)}` : 'since indexing started')}</div>
+    ${card(`<div class="sect"><h2>Signed extrinsics</h2></div>${j.extrinsics.length ? `<div class="tw"><table class="t">${xHead}<tbody>${j.extrinsics.map((x) => xRow(c, x, a)).join('')}</tbody></table></div>` : '<div class="pad muted">None since the indexer started.</div>'}`)}
+    ${card(`<div class="sect"><h2>Transfers</h2></div>${j.transfers.length ? `<div class="tw"><table class="t">${tHead}<tbody>${j.transfers.map((t) => tRow(c, t, a)).join('')}</tbody></table></div>` : '<div class="pad muted">None since the indexer started.</div>'}`)}
+    <p class="sub">History from block ${fmt(j.indexed_from)}.</p>`;
+}
+
+export const subBlockTime = (c) => status(c).then((s) => s.block_time);

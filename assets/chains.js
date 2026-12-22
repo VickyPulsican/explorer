@@ -70,6 +70,18 @@ export const CHAINS = [
     ],
   },
   {
+    id: 'humanode', kind: 'substrate', logo: 'assets/logos/humanode.png', name: 'Humanode', short: 'HM', chainId: 'humanode', network: 'mainnet',
+    links: { web: 'https://humanode.io', x: 'https://x.com/humanode_io' },
+    color: '#6366f1', symbol: 'HMND', decimals: 18,
+    guide: 'https://vickypulsican.com/#networks',
+    about: 'Humanode is a Substrate chain where each validator is one verified human: nodes pass a private biometric scan (bioauth) to join the validator set. It also runs an EVM.',
+    // our names for validator addresses (shown instead of the address)
+    names: { hmsgiSFsdVZmJm3Jrbhq85tUvZP4rfH8zioVQ9rKjvc59q6QR: 'Vicky_Pulsican' },
+    endpoints: [
+      { name: 'Vicky_Pulsican indexer', ours: true, idx: 'https://hmnd-api.vickypulsican.com' },
+    ],
+  },
+  {
     id: 'atlas', logo: 'assets/logos/atlas.png', name: 'Atlas DePIN', short: 'AT', chainId: 'itineraria-1', network: 'testnet',
     links: { discord: 'https://discord.gg/r3KPXrqK9D' },
     color: '#0d9488', denom: 'uatl', symbol: 'ATL', decimals: 6, prefix: 'atl',

@@ -6,7 +6,7 @@ import { esc, fmt } from './util.js';
 const card = (c) => `<a class="ccard" href="#/${c.id}/overview" style="--c:${c.color}" data-id="${c.id}">
   <span class="ccard-glow" aria-hidden="true"></span>
   <div class="row sb"><span class="chain-badge big2" style="background:${c.color}">${c.short}${c.logo ? `<img src="${c.logo}" alt="" loading="lazy" data-fallback>` : ''}</span><span class="netchip ${c.network}">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'}</span></div>
-  <div class="col tight"><b class="ccard-name">${esc(c.name)}</b><span class="muted small">${esc(c.symbol)} · ${c.kind === 'evm' ? 'EVM' : 'Cosmos SDK'}</span></div>
+  <div class="col tight"><b class="ccard-name">${esc(c.name)}</b><span class="muted small">${esc(c.symbol)} · ${c.kind === 'evm' ? 'EVM' : c.kind === 'substrate' ? 'Substrate' : 'Cosmos SDK'}</span></div>
   <div class="ccard-stats">
     <div><small>Height</small><b class="hgt"><span class="sk sm"></span></b></div>
     <div><small>Validator</small><b class="ours">${c.ourValoper ? '<span class="sk sm"></span>' : '<span class="muted">—</span>'}</b></div>
