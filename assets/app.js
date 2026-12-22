@@ -303,6 +303,10 @@ function go() {
 /* ---------- controls ---------- */
 $('#chain-btn').onclick = (e) => { const open = $('#chain-pop').toggleAttribute('hidden') === false; e.currentTarget.setAttribute('aria-expanded', open); };
 document.addEventListener('click', (e) => { if (!e.target.closest('.picker')) { $('#chain-pop').hidden = true; $('#chain-btn').setAttribute('aria-expanded', 'false'); } });
+// picking a chain (or any route change) closes the chain menu
+const closePicker = () => { $('#chain-pop').hidden = true; $('#chain-btn').setAttribute('aria-expanded', 'false'); };
+$('#chain-list').addEventListener('click', (e) => { if (e.target.closest('a')) closePicker(); });
+window.addEventListener('hashchange', closePicker);
 $('#menu-btn').onclick = () => document.body.classList.toggle('menu-open');
 $('#theme-btn').onclick = () => {
   const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
