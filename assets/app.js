@@ -87,7 +87,7 @@ function renderWallet() {
   const k = walletOf(c), p = providerOf(c);
   b.classList.toggle('on', !!k);
   b.setAttribute('aria-haspopup', k ? 'true' : 'dialog');
-  b.innerHTML = k ? `<img src="assets/wallets/${p?.id || 'keplr'}.svg" alt="" width="18" height="18">${esc(k.bech32Address.slice(0, c.prefix.length + 5))}…${esc(k.bech32Address.slice(-4))}${icon('m7 10 5 5 5-5', 14)}` : `${icon("M3 7h18v12H3zM3 7l2-3h12l2 3M16 13h2", 16)}<span class="wl-t">Connect wallet</span>`;
+  b.innerHTML = k ? `<img src="${p?.icon || 'assets/wallets/keplr.png'}" alt="" width="18" height="18">${esc(k.bech32Address.slice(0, c.prefix.length + 5))}…${esc(k.bech32Address.slice(-4))}${icon('m7 10 5 5 5-5', 14)}` : `${icon("M3 7h18v12H3zM3 7l2-3h12l2 3M16 13h2", 16)}<span class="wl-t">Connect wallet</span>`;
   b.title = k ? `${k.name || p?.name || 'Wallet'} · ${k.bech32Address}` : 'Connect Keplr, Leap or Cosmostation to delegate';
 }
 onWallet(() => { renderWallet(); closeWalletMenu(); });
@@ -102,7 +102,7 @@ async function openWalletMenu() {
   const c = route.chain, k = walletOf(c), p = providerOf(c), a = k.bech32Address;
   closeWalletMenu();
   const m = document.createElement('div'); m.id = 'wallet-pop'; m.className = 'tpop';
-  m.innerHTML = `<div class="row sb"><span class="row"><img src="assets/wallets/${p?.id || 'keplr'}.svg" alt="" width="22" height="22"><b>${esc(k.name || p?.name || 'Wallet')}</b></span><span class="chip">${esc(p?.name || '')}</span></div>
+  m.innerHTML = `<div class="row sb"><span class="row"><img src="${p?.icon || 'assets/wallets/keplr.png'}" alt="" width="22" height="22"><b>${esc(k.name || p?.name || 'Wallet')}</b></span><span class="chip">${esc(p?.name || '')}</span></div>
     <div class="waddr m">${esc(a)}</div><button type="button" class="btn sm" id="wcopy">Copy address</button>
     <div class="grid-mini"><div class="mini"><small>Available</small><b id="wbal"><span class="sk sm"></span></b></div><div class="mini"><small>Delegated</small><b id="wdel"><span class="sk sm"></span></b></div></div>
     <a class="btn" href="#/${c.id}/account/${a}">My account →</a>

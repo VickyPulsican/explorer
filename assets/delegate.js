@@ -28,9 +28,9 @@ function keplrConfig(c, ep) {
 // --- wallet connection (shared by the top-bar button and the delegate dialog) ---
 // Keplr, Leap and Cosmostation all offer the same Keplr-style API, so one code path serves all three.
 export const PROVIDERS = [
-  { id: 'keplr', name: 'Keplr', get: () => window.keplr, url: 'https://www.keplr.app' },
-  { id: 'leap', name: 'Leap', get: () => window.leap, url: 'https://www.leapwallet.io' },
-  { id: 'cosmostation', name: 'Cosmostation', get: () => window.cosmostation?.providers?.keplr, url: 'https://www.cosmostation.io' },
+  { id: 'keplr', icon: 'assets/wallets/keplr.png', name: 'Keplr', get: () => window.keplr, url: 'https://www.keplr.app' },
+  { id: 'leap', icon: 'assets/wallets/leap.svg', name: 'Leap', get: () => window.leap, url: 'https://www.leapwallet.io' },
+  { id: 'cosmostation', icon: 'assets/wallets/cosmostation.png', name: 'Cosmostation', get: () => window.cosmostation?.providers?.keplr, url: 'https://www.cosmostation.io' },
 ];
 const wallets = {};
 const subs = new Set();
@@ -68,7 +68,7 @@ export function pickWallet(c) {
     const d = document.createElement('dialog'); d.className = 'modal wpick';
     d.innerHTML = `<form method="dialog" class="col"><div class="row sb"><h2>Connect a wallet</h2><button class="icon-btn" value="x" aria-label="Close">✕</button></div>
       <p class="sub small">Delegation is non-custodial: your wallet signs, your tokens stay yours.</p>
-      <div class="col tight">${PROVIDERS.map((p) => `<button type="button" class="wopt" data-p="${p.id}"><img src="assets/wallets/${p.id}.svg" alt="" width="28" height="28"><b>${p.name}</b><span class="chip ${p.get() ? '' : 'ghost'}">${p.get() ? 'Installed' : 'Get it'}</span></button>`).join('')}</div>
+      <div class="col tight">${PROVIDERS.map((p) => `<button type="button" class="wopt" data-p="${p.id}"><img src="${p.icon}" alt="" width="28" height="28"><b>${p.name}</b><span class="chip ${p.get() ? '' : 'ghost'}">${p.get() ? 'Installed' : 'Get it'}</span></button>`).join('')}</div>
       <p class="small" id="werr" role="status"></p></form>`;
     document.body.appendChild(d);
     let done = null;
