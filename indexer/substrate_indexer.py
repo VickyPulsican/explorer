@@ -11,7 +11,7 @@ and reads the live validator set / bioauth every minute. Needs `substrate-interf
 Load: one block (+ its events) every ~6 s and a few storage reads a minute. Run with nice/ionice
 and a CPU quota (substrate-indexer@.service). The node is never restarted or reconfigured.
 """
-import argparse, json, os, signal, sqlite3, sys, threading, time
+import argparse, json, os, re, signal, sqlite3, sys, threading, time
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -27,6 +27,7 @@ CREATE INDEX IF NOT EXISTS xts_hash ON xts(hash);
 CREATE TABLE IF NOT EXISTS xfers(n INTEGER, i INTEGER, ei INTEGER, ts INTEGER, frm TEXT, too TEXT, amount TEXT, PRIMARY KEY(n, ei));
 CREATE TABLE IF NOT EXISTS acct(a TEXT, n INTEGER, i INTEGER, kind TEXT, PRIMARY KEY(a, n, i, kind)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS names(a TEXT PRIMARY KEY, name TEXT, n INTEGER);
+CREATE TABLE IF NOT EXISTS tnames(a TEXT PRIMARY KEY, name TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, blocks INTEGER, signed INTEGER, transfers INTEGER);
 """
 
@@ -89,6 +90,36 @@ def name_claim(call):
     name = v[len(NAME_TAG):].strip()
     ok = 1 <= len(name) <= 32 and all(ch.isalnum() or ch in " _-.|" for ch in name)
     return name if ok else None
+
+
+DEFAULT_NAME = re.compile(r"^([a-z]+-[a-z]+-\d{3,5}|HND-[a-z]+-[0-9a-f]{6}|HND-[a-z0-9-]+)$")
+
+
+def telemetry_names(feed, genesis, secs=8):
+    """Node names that validators set in their node (shown on the chain's telemetry), keyed by validator address."""
+    import websocket  # comes with substrate-interface
+    ws = websocket.create_connection(feed, timeout=10)
+    ws.send("subscribe:" + genesis)
+    out, end = {}, time.time() + secs
+    try:
+        while time.time() < end:
+            try:
+                raw = ws.recv()
+            except websocket.WebSocketTimeoutException:
+                break
+            try:
+                a = json.loads(raw if isinstance(raw, str) else raw.decode())
+            except Exception:
+                continue
+            for k in range(0, len(a) - 1, 2):
+                if a[k] == 3:  # AddedNode: [id, [name, impl, version, validator, network_id, ...], ...]
+                    d = a[k + 1][1]
+                    name, val = (d[0] or "").strip(), d[3] if len(d) > 3 else None
+                    if val and name and not DEFAULT_NAME.match(name) and len(name) <= 40:
+                        out[val] = name
+    finally:
+        ws.close()
+    return out
 
 
 def short_args(call):
@@ -183,7 +214,7 @@ class Indexer:
                         if a:
                             db.execute("INSERT OR IGNORE INTO acct VALUES(?,?,?,'t')", (a, n, ei + 100000))
                 for a, nm in d.get("claims") or []:
-                    if nm.lower() in RESERVED and a not in self.a.own:
+                    if (nm.lower() in RESERVED and a not in self.a.own) or a in self.a.hide:
                         continue
                     db.execute("INSERT OR REPLACE INTO names VALUES(?,?,?)", (a, nm, d["n"]))
                 day = time.strftime("%Y-%m-%d", time.gmtime(ts))
@@ -243,6 +274,23 @@ class Indexer:
                     self.store(d); tip = n; self.meta("tip", tip)
                     if fin - tip > 1:
                         time.sleep(a.pace)
+                if a.telemetry and time.time() - getattr(self, "_tel_at", 0) > 600:
+                    self._tel_at = time.time()
+                    try:
+                        g = self.s.get_block_hash(0)
+                        names = telemetry_names(a.telemetry, g)
+                        self.db.execute("BEGIN")
+                        self.db.execute("DELETE FROM tnames")
+                        for addr, nm in names.items():
+                            if addr not in a.hide:
+                                self.db.execute("INSERT INTO tnames VALUES(?,?,?)", (addr, nm, int(time.time())))
+                        self.db.execute("COMMIT")
+                    except Exception as e:
+                        print(f"telemetry: {e}", file=sys.stderr, flush=True)
+                        try:
+                            self.db.execute("ROLLBACK")
+                        except Exception:
+                            pass
                 if time.time() - last_snap > 60:
                     self.snapshot(); last_snap = time.time()
                 if time.time() - last_log > 600:
@@ -287,7 +335,8 @@ def route(S, db, p, q):
                      "transfers_indexed": db.execute("SELECT COALESCE(SUM(transfers),0) FROM daily").fetchone()[0],
                      "node_seen": int(meta.get("head_seen", 0)), "now": int(time.time())}, 3
     if p == ["names"]:
-        return 200, {"tag": NAME_TAG, "names": dict(db.execute("SELECT a, name FROM names").fetchall())}, 60
+        return 200, {"tag": NAME_TAG, "names": dict(db.execute("SELECT a, name FROM names").fetchall()),
+                     "telemetry": dict(db.execute("SELECT a, name FROM tnames").fetchall())}, 60
     if p == ["validators"]:
         sess_from = int(meta.get("tip", 0)) - 600  # ~1 hour of blocks
         cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks WHERE n>? GROUP BY author", (sess_from,)).fetchall())
@@ -439,9 +488,12 @@ def main():
     ap.add_argument("--pace", type=float, default=0.2, help="pause between blocks when catching up")
     ap.add_argument("--listen", default="127.0.0.1:8791")
     ap.add_argument("--rps", type=float, default=8)
+    ap.add_argument("--telemetry", default="", help="telemetry feed URL (node names by validator address), e.g. wss://data.telemetry.humanode.io/feed/")
+    ap.add_argument("--hide", default=os.environ.get("HIDE", ""), help="comma-separated addresses never to name (or env HIDE)")
     ap.add_argument("--own", default="hmsgiSFsdVZmJm3Jrbhq85tUvZP4rfH8zioVQ9rKjvc59q6QR", help="comma-separated addresses allowed to use reserved names")
     a = ap.parse_args()
     a.own = set(x for x in a.own.split(",") if x)
+    a.hide = set(x.strip() for x in a.hide.split(",") if x.strip())
     os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
     if a.cmd == "once":  # dry run: decode the latest finalized block and the validator snapshot, store nothing
         ix = Indexer.__new__(Indexer); ix.a = a
