@@ -10,13 +10,20 @@ const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M
 const ts = (s) => new Date(s * 1000);
 const when = (s) => { const d = ts(s), f = (tz) => d.toLocaleString('en-GB', { timeZone: tz, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }); return `${f('Asia/Karachi')} PKT<br><span class="muted">${f('UTC')} UTC</span>`; };
 const sh = (a) => a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—';
-const acc = (c, a, me) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`;
-const named = (c, a) => { const n = c.names?.[a]; return n ? `<a class="who" href="#/${c.id}/account/${a}">${avatar(n)}${esc(n)}</a>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`; };
+const acc = (c, a, me) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>` : nameOf(c, a) ? named(c, a) : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`;
+const named = (c, a) => { const n = nameOf(c, a); return n ? `<a class="who" href="#/${c.id}/account/${a}" title="${esc(a)}${c.names?.[a] ? '' : ' · name set on-chain by this address'}">${avatar(n)}${esc(n)}</a>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`; };
 const blk = (c, n) => `<a class="m" href="#/${c.id}/block/${n}">${fmt(n)}</a>`;
 const xl = (c, x) => `<a class="m" href="#/${c.id}/tx/${x.n}-${x.i}">${fmt(x.n)}-${x.i}</a>`;
 const ok = (s) => s === 0 ? '<span class="chip warn">failed</span>' : s === 1 ? '<span class="ok small">●</span>' : '';
 const amt = (c, v) => `${units(v, c.decimals, 4)} <span class="muted small">${esc(c.symbol)}</span>`;
 const status = (c) => idx(c, '/v1/status');
+// names validators set for themselves on-chain (system.remark "vp-explorer:name=<Name>"); our own names win
+let namesAt = 0;
+async function loadNames(c) {
+  if (Date.now() - namesAt < 60000) return;
+  try { const j = await idx(c, '/v1/names'); c.claimed = j.names || {}; c.nameTag = j.tag; namesAt = Date.now(); } catch {}
+}
+const nameOf = (c, a) => c.names?.[a] || c.claimed?.[a] || null;
 const sinceNote = (c, s) => s?.indexed_from ? card(`<div class="pad small"><b>History starts at block ${fmt(s.indexed_from)}.</b> <span class="muted">Our ${esc(c.name)} node keeps only recent chain state, so this explorer records everything from the moment its indexer started, and keeps it from then on.</span></div>`) : '';
 const left = (ms) => { if (!ms) return null; const s = (ms - Date.now()) / 1000; if (s <= 0) return 'expired'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} d ${h} h` : `${h} h ${Math.floor(s % 3600 / 60)} m`; };
 
@@ -39,6 +46,7 @@ const tHead = `<thead><tr><th scope="col" style="width:16%">Block</th><th scope=
 
 export async function subOverview(ctx, badge) {
   const c = ctx.chain;
+  await loadNames(c);
   ctx.main.innerHTML = `
     <section class="hero"><div class="hero-l">${badge}<div class="hero-t"><div class="socs">${linksRow(c)}</div><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · Substrate</span><h1>${esc(c.name)}</h1><p class="sub">${esc(c.about || '')}</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">finalized block</span></div></section>
@@ -72,15 +80,22 @@ export async function subOverview(ctx, badge) {
 
 export async function subValidators(ctx) {
   const c = ctx.chain;
+  await loadNames(c);
   ctx.main.innerHTML = `<div class="head"><div><h1>Validators</h1><p class="sub">The current ${esc(c.name)} validator set, its bioauth time left and blocks made in the last hour.</p></div></div><div id="vl">${card('<div class="pad muted">Loading…</div>')}</div>`;
   try {
     const [v, s] = await Promise.all([idx(c, '/v1/validators'), status(c)]);
-    $('#vl').innerHTML = card(valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`;
+    $('#vl').innerHTML = card(valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`
+      + card(`<div class="pad col"><h2>Show your validator's name here</h2>
+        <p class="small">${esc(c.name)} has no on-chain names, so this explorer reads one you set yourself. From your validator address, send one <b>system.remark</b> with this text (the fee is tiny):</p>
+        <div class="row"><code class="m" id="ntag">${esc(c.nameTag || 'vp-explorer:name=')}YourName</code><button type="button" class="btn sm" id="ncopy">Copy</button></div>
+        <p class="small muted">In polkadot.js apps (connected to a ${esc(c.name)} RPC): Developer → Extrinsics → system → remark. Up to 32 letters, digits, spaces and _ - . |. Your name shows up within a minute; send a new remark to change it. Only the address itself can set its name.</p></div>`);
+    $('#ncopy').onclick = (e) => { navigator.clipboard?.writeText($('#ntag').textContent); e.target.textContent = 'Copied'; };
   } catch (e) { $('#vl').innerHTML = errBox(e); }
 }
 
 export async function subBlocks(ctx) {
   const c = ctx.chain;
+  await loadNames(c);
   let only = false, low = null;
   ctx.main.innerHTML = `<div class="head"><div><h1>Blocks</h1><p class="sub">Finalized ${esc(c.name)} blocks, newest first.</p></div>
     <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-f="0">All</button><button type="button" role="tab" aria-selected="false" data-f="1">With signed extrinsics</button></div></div></div>
@@ -100,6 +115,7 @@ export async function subBlocks(ctx) {
 
 export async function subBlock(ctx, n) {
   const c = ctx.chain;
+  await loadNames(c);
   ctx.main.innerHTML = card('<div class="pad muted">Loading block…</div>');
   let j;
   try { j = await idx(c, `/v1/block/${encodeURIComponent(n)}`); }
@@ -116,6 +132,7 @@ export async function subBlock(ctx, n) {
 
 export async function subActivity(ctx) {
   const c = ctx.chain;
+  await loadNames(c);
   ctx.main.innerHTML = `<div class="head"><div><h1>Activity</h1><p class="sub">Signed extrinsics and ${esc(c.symbol)} transfers, newest first.</p></div>
     <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-k="x">Extrinsics</button><button type="button" role="tab" aria-selected="false" data-k="t">Transfers</button></div></div></div><div id="al"></div>`;
   async function show(k) {
@@ -137,6 +154,7 @@ export async function subActivity(ctx) {
 
 export async function subExtrinsic(ctx, key) {
   const c = ctx.chain;
+  await loadNames(c);
   ctx.main.innerHTML = card('<div class="pad muted">Loading…</div>');
   let j;
   try { j = await idx(c, `/v1/extrinsic/${encodeURIComponent(key)}`); }
@@ -152,13 +170,16 @@ export async function subExtrinsic(ctx, key) {
 
 export async function subAccount(ctx, a) {
   const c = ctx.chain;
+  await loadNames(c);
   ctx.main.innerHTML = card('<div class="pad muted">Loading account…</div>');
   let j;
   try { j = await idx(c, `/v1/account/${encodeURIComponent(a)}`); }
   catch (e) { ctx.main.innerHTML = card(`<div class="pad err">Could not load this account (${esc(e.message || e)}).</div>`); return; }
   if (!ctx.current()) return;
   const v = j.validator, exp = v && left(v.bioauth_expires);
-  ctx.main.innerHTML = `<div class="head"><div><h1>${c.names?.[a] ? esc(c.names[a]) : v ? 'Validator' : 'Account'}</h1><p class="sub m wrap">${esc(a)}</p></div></div>
+  const nm = nameOf(c, a);
+  ctx.main.innerHTML = `<div class="head"><div><h1>${nm ? esc(nm) : v ? 'Validator' : 'Account'}</h1><p class="sub m wrap">${esc(a)}</p>${nm && !c.names?.[a] ? '<p class="small muted">Name set on-chain by this address.</p>' : ''}</div>
+    ${v && c.id === 'humanode' ? `<a class="btn" href="https://validator.crxanode.com/validator/${encodeURIComponent(a)}" target="_blank" rel="noopener">Cycle & reward history ↗</a>` : ''}</div>
     <div class="grid4">${stat('Free balance', j.free ? units(j.free, c.decimals, 4) : '—', esc(c.symbol))}${stat('Reserved / frozen', j.reserved ? `${units(j.reserved, c.decimals, 2)} / ${units(j.frozen || '0', c.decimals, 2)}` : '—', esc(c.symbol))}
       ${stat('Role', v ? 'Validator' : 'Account', v ? (exp ? `bioauth ${exp} left` : 'fixed set') : `nonce ${fmt(j.nonce || 0)}`)}${stat('Blocks authored', fmt(j.blocks_authored), j.last_block ? `last ${fmt(j.last_block)}` : 'since indexing started')}</div>
     ${card(`<div class="sect"><h2>Signed extrinsics</h2></div>${j.extrinsics.length ? `<div class="tw"><table class="t">${xHead}<tbody>${j.extrinsics.map((x) => xRow(c, x, a)).join('')}</tbody></table></div>` : '<div class="pad muted">None since the indexer started.</div>'}`)}

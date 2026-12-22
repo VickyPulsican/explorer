@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS xts(hash TEXT, n INTEGER, i INTEGER, ts INTEGER, sign
 CREATE INDEX IF NOT EXISTS xts_hash ON xts(hash);
 CREATE TABLE IF NOT EXISTS xfers(n INTEGER, i INTEGER, ei INTEGER, ts INTEGER, frm TEXT, too TEXT, amount TEXT, PRIMARY KEY(n, ei));
 CREATE TABLE IF NOT EXISTS acct(a TEXT, n INTEGER, i INTEGER, kind TEXT, PRIMARY KEY(a, n, i, kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS names(a TEXT PRIMARY KEY, name TEXT, n INTEGER);
 CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, blocks INTEGER, signed INTEGER, transfers INTEGER);
 """
 
@@ -69,6 +70,27 @@ def babe_index(header):
     return None
 
 
+NAME_TAG = "vp-explorer:name="
+RESERVED = {"vicky_pulsican", "vickypulsican", "vicky pulsican"}
+
+
+def name_claim(call):
+    """Name a validator sets for itself with system.remark("vp-explorer:name=<Name>")."""
+    if call.get("call_module") != "System" or call.get("call_function") not in ("remark", "remark_with_event"):
+        return None
+    v = (call.get("call_args") or [{}])[0].get("value")
+    if isinstance(v, str) and v.startswith("0x"):
+        try:
+            v = bytes.fromhex(v[2:]).decode("utf-8")
+        except Exception:
+            return None
+    if not isinstance(v, str) or not v.startswith(NAME_TAG):
+        return None
+    name = v[len(NAME_TAG):].strip()
+    ok = 1 <= len(name) <= 32 and all(ch.isalnum() or ch in " _-.|" for ch in name)
+    return name if ok else None
+
+
 def short_args(call):
     """Keep call arguments small (no huge blobs)."""
     out = []
@@ -100,7 +122,7 @@ class Indexer:
         h = s.get_block_hash(n)
         b = s.get_block(block_hash=h)
         evs = [e.value for e in s.get_events(block_hash=h)]
-        ts, rows, signed = None, [], 0
+        ts, rows, signed, claims = None, [], 0, []
         status, fees = {}, {}
         for e in evs:
             ph = e.get("extrinsic_idx")
@@ -120,6 +142,9 @@ class Indexer:
                 signer = pick(signer, "Id", "id") or json.dumps(signer)
             if signer:
                 signed += 1
+                nm = name_claim(call)
+                if nm and status.get(i) != 0:
+                    claims.append((signer, nm))
                 rows.append((v.get("extrinsic_hash") and ("0x" + v["extrinsic_hash"].replace("0x", "")), n, i, signer,
                              call.get("call_module"), call.get("call_function"), status.get(i), fees.get(i), short_args(call)))
         xfers = []
@@ -131,7 +156,7 @@ class Indexer:
         vals = self.validators()
         author = vals[ai] if ai is not None and ai < len(vals) else None
         return dict(n=n, hash=h, ts=ts, author=author, xc=len(b["extrinsics"]), ec=len(evs),
-                    signed=signed, rows=rows, xfers=xfers)
+                    signed=signed, rows=rows, xfers=xfers, claims=claims)
 
     def validators(self):
         """Session validators, re-read when the session changes (BABE authority index -> account)."""
@@ -157,6 +182,10 @@ class Indexer:
                     for a in (f, t):
                         if a:
                             db.execute("INSERT OR IGNORE INTO acct VALUES(?,?,?,'t')", (a, n, ei + 100000))
+                for a, nm in d.get("claims") or []:
+                    if nm.lower() in RESERVED and a not in self.a.own:
+                        continue
+                    db.execute("INSERT OR REPLACE INTO names VALUES(?,?,?)", (a, nm, d["n"]))
                 day = time.strftime("%Y-%m-%d", time.gmtime(ts))
                 db.execute("INSERT INTO daily VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET blocks=blocks+1, "
                            "signed=signed+excluded.signed, transfers=transfers+excluded.transfers",
@@ -257,6 +286,8 @@ def route(S, db, p, q):
                      "signed_indexed": db.execute("SELECT COALESCE(SUM(signed),0) FROM daily").fetchone()[0],
                      "transfers_indexed": db.execute("SELECT COALESCE(SUM(transfers),0) FROM daily").fetchone()[0],
                      "node_seen": int(meta.get("head_seen", 0)), "now": int(time.time())}, 3
+    if p == ["names"]:
+        return 200, {"tag": NAME_TAG, "names": dict(db.execute("SELECT a, name FROM names").fetchall())}, 60
     if p == ["validators"]:
         sess_from = int(meta.get("tip", 0)) - 600  # ~1 hour of blocks
         cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks WHERE n>? GROUP BY author", (sess_from,)).fetchall())
@@ -408,7 +439,9 @@ def main():
     ap.add_argument("--pace", type=float, default=0.2, help="pause between blocks when catching up")
     ap.add_argument("--listen", default="127.0.0.1:8791")
     ap.add_argument("--rps", type=float, default=8)
+    ap.add_argument("--own", default="hmsgiSFsdVZmJm3Jrbhq85tUvZP4rfH8zioVQ9rKjvc59q6QR", help="comma-separated addresses allowed to use reserved names")
     a = ap.parse_args()
+    a.own = set(x for x in a.own.split(",") if x)
     os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
     if a.cmd == "once":  # dry run: decode the latest finalized block and the validator snapshot, store nothing
         ix = Indexer.__new__(Indexer); ix.a = a
