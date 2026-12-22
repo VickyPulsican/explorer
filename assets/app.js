@@ -134,7 +134,8 @@ async function renderStatus() {
   const next = h.at ? Math.max(0, 60 - Math.round((Date.now() - h.at) / 1000)) : null;
   let bt = '';
   try { bt = (await (c.kind === 'evm' ? evmBlockTime(c) : c.kind === 'substrate' ? subBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {}
-  el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b><small>${bt ? `avg block ${bt} · ` : ''}${next !== null ? `next check ${next}s` : ''}</small></span>`;
+  el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b></span>`;
+  el.title = `${st[1]}${bt ? ` · average block ${bt}` : ''}${next !== null ? ` · next check in ${next}s` : ''}`;
 }
 setInterval(renderStatus, 1000);
 
