@@ -60,7 +60,7 @@ export const CHAINS = [
   },
   {
     id: 'redbelly', kind: 'evm', logo: 'assets/logos/redbelly.png', name: 'Redbelly', short: 'RB', chainId: '151', network: 'mainnet',
-    links: { web: 'https://redbelly.network', x: 'https://x.com/RedbellyNetwork', discord: 'https://discord.com/invite/sxwBgwmdq6' },
+    links: { web: 'https://redbelly.network', x: 'https://x.com/RedbellyNetwork', telegram: 'https://t.me/redbellychat', discord: 'https://discord.com/invite/sxwBgwmdq6' },
     color: '#e5383b', symbol: 'RBNT', decimals: 18,
     guide: 'https://vickypulsican.com/#networks',
     about: 'Redbelly is an EVM-compatible Layer 1 for compliant asset tokenisation, run by governor and candidate nodes with DBFT consensus. Data here comes from our own archive node through our indexer.',
