@@ -371,6 +371,21 @@ class Indexer:
                     try:
                         g = self.s.get_block_hash(0)
                         names = telemetry_names(a.telemetry, g)
+                        # telemetry reports the node's GRANDPA session key: map it to the validator account
+                        from scalecodec.utils.ss58 import ss58_decode, ss58_encode
+                        owner = {}
+                        for k, v in self.s.query_map("Session", "NextKeys", max_results=50000):
+                            for key in (v.value or {}).values():
+                                owner[str(key).lower().replace("0x", "")] = k.value
+                        mapped = {}
+                        for key, nm in names.items():
+                            try:
+                                acct = owner.get(ss58_decode(key).lower())
+                            except Exception:
+                                continue
+                            if acct:
+                                mapped[acct] = nm
+                        names = mapped
                         self.db.execute("BEGIN")
                         self.db.execute("DELETE FROM tnames")
                         for addr, nm in names.items():
