@@ -3,6 +3,7 @@
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, avatar } from './util.js';
 import { units } from './evm.js';
+import { linksRow } from './overview-extra.js';
 
 const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
   v: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4', e: 'M4 4h16v16H4zM4 10h16M10 4v16' };
@@ -39,7 +40,7 @@ const tHead = `<thead><tr><th scope="col" style="width:16%">Block</th><th scope=
 export async function subOverview(ctx, badge) {
   const c = ctx.chain;
   ctx.main.innerHTML = `
-    <section class="hero"><div class="hero-l">${badge}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · Substrate</span><h1>${esc(c.name)}</h1><p class="sub">${esc(c.about || '')}</p></div></div>
+    <section class="hero"><div class="hero-l">${badge}<div class="hero-t"><div class="socs">${linksRow(c)}</div><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · Substrate</span><h1>${esc(c.name)}</h1><p class="sub">${esc(c.about || '')}</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">finalized block</span></div></section>
     <div class="grid4" id="stats">${['Finalized block', 'Session / epoch', 'Validators', 'Total supply'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
     <div class="grid2">

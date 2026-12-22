@@ -2,6 +2,7 @@
 // which reads a private node; the browser never talks to the node itself.
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, icon } from './util.js';
+import { linksRow } from './overview-extra.js';
 
 const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
   x: 'M7 7h13l-3-3M17 17H4l3 3', d: 'M4 19V5M4 19h16M8 15l3-4 3 2 5-6' };
@@ -48,7 +49,7 @@ export async function evmOverview(ctx, badge) {
   const c = ctx.chain;
   ctx.main.innerHTML = `
     <section class="hero">
-      <div class="hero-l">${badge}<div class="hero-t"><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · EVM</span><h1>${esc(c.name)}</h1>
+      <div class="hero-l">${badge}<div class="hero-t"><div class="socs">${linksRow(c)}</div><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · EVM</span><h1>${esc(c.name)}</h1>
         <p class="sub">${esc(c.about || '')}</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span></div>
     </section>
