@@ -1,6 +1,11 @@
 import { api } from './net.js';
 import { validators } from './data.js';
 import { $, esc, fmt, ago, short, card, stat, errBox, avatar, fillAvatars } from './util.js';
+import { decode } from './bech32.js';
+import { market } from './overview-extra.js';
+
+export const isEthChain = (c) => c.keplr?.coinType === 60;
+export const toHex = (bech) => '0x' + decode(bech).bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
 
 const tok = (c, amt) => Number(BigInt(String(amt || 0).split('.')[0]) / 10n ** BigInt(Math.max(0, c.decimals - 6))) / 1e6;
 const show = (c, x) => x.denom === c.denom ? `${fmt(tok(c, x.amount), 4)} ${c.symbol}` : `${fmt(x.amount)} <span class="muted">${esc(x.denom.length > 24 ? x.denom.slice(0, 14) + '…' : x.denom)}</span>`;
@@ -19,6 +24,7 @@ export async function viewAccount(ctx, addr) {
   document.title = `Account ${addr.slice(0, 12)}… · ${c.name} · Vicky_Pulsican Explorer`;
   ctx.main.innerHTML = `<div class="head"><div><h1>Account</h1><p class="sub m wrap">${esc(addr)}</p></div><button type="button" class="btn" id="cp">Copy address</button></div>
     <div class="grid4" id="astats">${['Available', 'Delegated', 'Rewards', 'Unbonding'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
+    <div class="grid2 ngrid" id="aport"></div>
     <div class="grid2"><div id="adel">${card('<div class="pad muted">Loading delegations…</div>')}</div><div id="abal">${card('<div class="pad muted">Loading balances…</div>')}</div></div>
     <div id="atx">${card('<div class="pad muted">Loading recent transactions…</div>')}</div>`;
   $('#cp').onclick = (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy address'), 1500); });
@@ -45,6 +51,22 @@ export async function viewAccount(ctx, addr) {
     stat('Rewards', `${short(rewards)} ${c.symbol}`, 'not yet claimed'),
     stat('Unbonding', `${short(unbonding)} ${c.symbol}`, 'released after the unbonding time'),
   ].join('');
+  // portfolio + both address formats
+  const total = avail + delegated + rewards + unbonding;
+  const px = c.coingecko ? await market(c.coingecko).then((m) => m.current_price).catch(() => null) : null;
+  if (!ctx.current()) return;
+  const seg = [['Available', avail, '#38bdf8'], ['Delegated', delegated, '#2dd4bf'], ['Rewards', rewards, '#fbbf24'], ['Unbonding', unbonding, '#a78bfa']].filter(([, v]) => v > 0);
+  const hex = isEthChain(c) ? toHex(addr) : null;
+  const cp = (v) => `<button type="button" class="btn sm" data-copy="${esc(v)}">Copy</button>`;
+  $('#aport').innerHTML = card(`<div class="sect row sb"><h2>Portfolio</h2><span class="muted small">everything this address holds in ${esc(c.symbol)}</span></div><div class="pad">
+      <div class="nbig"><b>${fmt(total, 2)}</b><span>${esc(c.symbol)}${px ? ` · ≈ $${fmt(total * px, 2)}` : ''}</span></div>
+      ${total ? `<div class="splitbar">${seg.map(([l, v, col]) => `<span style="flex:${v};--c:${col}" title="${l} ${fmt(v, 2)}"></span>`).join('')}</div>
+      <div class="splitlist">${seg.map(([l, v, col]) => `<div><i style="--c:${col}"></i><span>${l} · ${((v / total) * 100).toFixed(1)}%</span><b>${fmt(v, 2)} ${esc(c.symbol)}${px ? ` <span class="muted">≈ $${fmt(v * px, 2)}</span>` : ''}</b></div>`).join('')}</div>` : '<p class="muted">Nothing held yet.</p>'}
+      ${px ? `<p class="small muted">Valued at $${px < 1 ? px.toFixed(4) : fmt(px, 2)} per ${esc(c.symbol)} (CoinGecko).</p>` : ''}</div>`)
+    + card(`<div class="sect row sb"><h2>Addresses</h2><span class="muted small">${hex ? 'same account, two formats' : 'native format'}</span></div><div class="pad axgrid">
+      <div class="axrow"><span class="axk">Cosmos</span><span class="m wrap">${esc(addr)}</span>${cp(addr)}</div>
+      ${hex ? `<div class="axrow"><span class="axk">EVM</span><span class="m wrap">${hex}</span>${cp(hex)}</div>
+      <p class="small muted">${esc(c.name)} uses Ethereum-style keys, so both formats are the same 20-byte account: one key, one balance. Use the EVM form in MetaMask and the Cosmos form in Keplr or Leap.</p>` : ''}</div>`);
   const rewOf = new Map((rew.rewards || []).map((r) => [r.validator_address, native(r.reward)]));
   const dl = (del.delegation_responses || []).sort((a, b) => tok(c, b.balance.amount) - tok(c, a.balance.amount));
   $('#adel').innerHTML = card(`<div class="sect"><h2>Delegations</h2></div>${dl.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:46%">Validator</th><th scope="col" style="width:30%" class="r">Amount</th><th scope="col" style="width:24%" class="r">Rewards</th></tr></thead><tbody>

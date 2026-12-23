@@ -14,7 +14,9 @@ import { openDelegate, walletOf, providerOf, pickWallet, onWallet, disconnect, a
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens, evmToken, evmBlockTime } from './evm.js';
 import { rbNodes, rbNode } from './rbnodes.js';
-import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime } from './substrate.js';
+import { gl1Extras } from './gl1extra.js';
+import { encode as b32, hexToBytes } from './bech32.js';
+import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
@@ -47,6 +49,7 @@ function parse() {
   if (p === 'block' && arg) return { chain, page: 'blocks', sub: 'block', arg };
   if (p === 'tx' && arg) return { chain, page: 'txs', sub: 'tx', arg };
   if (p === 'account' && arg) return { chain, page: 'overview', sub: 'account', arg };
+  if (p === 'evm' && arg && chain.kind === 'substrate') return { chain, page: 'overview', sub: 'evm', arg };
   if (p === 'proposal' && arg) return { chain, page: 'governance', sub: 'proposal', arg };
   if (p === 'address' && arg) return { chain, page: 'overview', sub: 'address', arg };
   if (p === 'token' && arg) return { chain, page: 'tokens', sub: 'token', arg };
@@ -193,6 +196,7 @@ async function viewOverview(ctx) {
         <div class="nextblk" aria-hidden="true"><span id="nb"></span></div><span class="small muted" id="nbt">&nbsp;</span></div>
     </section>
     ${c.coingecko ? '<div id="market"><div class="card pad muted">Loading market price…</div></div>' : ''}
+    ${c.dex || c.statsUrls ? '<div id="gl1x"></div>' : ''}
     <div class="grid4" id="stats">${[['Block height', 'h'], ['Avg block time', 't'], ['Bonded ratio', 'b'], ['Active validators', 'v']].map(([l, k]) => stat(l, '<span class="sk"></span>', '&nbsp;', '', IC[k])).join('')}</div>
     <div id="ourval"></div>
     <div class="grid2">
@@ -201,6 +205,7 @@ async function viewOverview(ctx) {
     </div>
     <div id="pg"></div>`;
   if (c.coingecko) marketCard(c, $('#market'));
+  if (c.dex || c.statsUrls) gl1Extras(c, $('#gl1x'));
   liveness(c, $('#live'));
   paramsGrid(c, $('#pg'));
   let blocks = [];
@@ -337,6 +342,7 @@ function go() {
     if (r.sub === 'block') return subBlock(ctx, r.arg);
     if (r.sub === 'tx') return subExtrinsic(ctx, r.arg);
     if (r.sub === 'account' || r.sub === 'validator') return subAccount(ctx, r.arg);
+    if (r.sub === 'evm') return subEvm(ctx, r.arg);
     return ({ overview: () => subOverview(ctx, badge(r.chain, 'xl')), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), uptime: () => subUptime(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.chain.kind === 'evm') {
@@ -378,7 +384,8 @@ $('#search').onsubmit = async (e) => {
     if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
     if (/^\d+-\d+$/.test(q) || /^0x[0-9a-fA-F]{64}$/.test(q)) return go2(`#/${c.id}/tx/${q.toLowerCase()}`);
     if (/^[1-9A-HJ-NP-Za-km-z]{45,50}$/.test(q)) return go2(`#/${c.id}/account/${q}`);
-    say('Type a block number, an extrinsic (block-index) or an account address.');
+    if (/^0x[0-9a-fA-F]{40}$/.test(q)) return go2(`#/${c.id}/evm/${q.toLowerCase()}`);
+    say('Type a block number, an extrinsic (block-index), a native account or a 0x EVM address.');
     return;
   }
   if (c.kind === 'evm') {
@@ -390,6 +397,7 @@ $('#search').onsubmit = async (e) => {
     return;
   }
   if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
+  if (c.keplr?.coinType === 60 && /^0x[0-9a-fA-F]{40}$/.test(q)) { location.hash = `#/${c.id}/account/${b32(c.prefix, hexToBytes(q.slice(2)))}`; $('#q').value = ''; return; }
   if (/^\d+$/.test(q)) { location.hash = `#/${c.id}/block/${q}`; $('#q').value = ''; return; }
   if (q.startsWith(c.prefix + '1') && !q.startsWith(c.prefix + 'valoper')) { location.hash = `#/${c.id}/account/${q}`; $('#q').value = ''; return; }
   if (/^(0x)?[0-9A-Fa-f]{64}$/.test(q)) { location.hash = `#/${c.id}/tx/${q.replace(/^0x/, '').toUpperCase()}`; $('#q').value = ''; return; }
@@ -422,8 +430,10 @@ $('#search').onsubmit = async (e) => {
     if (!t) { close(); return; }
     if (/^\d+$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/block/${t}`, html: `Block <b>#${fmt(+t)}</b>`, meta: c.name, ico: icon('M21 16V8l-9-5-9 5v8l9 5 9-5z', 16) });
     const evm = indexed(c);
-    if (evm && /^0x[0-9A-Fa-f]{40}$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/address/${t.toLowerCase()}`, html: `Address <b>${esc(t.slice(0, 12))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
+    if (evm && /^0x[0-9A-Fa-f]{40}$/.test(t)) out.push({ group: 'Go to', href: c.kind === 'substrate' ? `#/${c.id}/evm/${t.toLowerCase()}` : `#/${c.id}/address/${t.toLowerCase()}`, html: `${c.kind === 'substrate' ? 'EVM address' : 'Address'} <b>${esc(t.slice(0, 12))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
     if (/^(0x)?[0-9A-Fa-f]{64}$/.test(t)) out.push({ group: 'Go to', href: evm ? `#/${c.id}/tx/0x${t.replace(/^0x/, '').toLowerCase()}` : `#/${c.id}/tx/${t.replace(/^0x/, '').toUpperCase()}`, html: `Transaction <b>${esc(t.slice(0, 10))}…</b>`, meta: c.name, ico: icon('M7 7h13l-3-3M17 17H4l3 3', 16) });
+    if (!evm && c.keplr?.coinType === 60 && /^0x[0-9A-Fa-f]{40}$/.test(t)) { const b = b32(c.prefix, hexToBytes(t.slice(2))); out.push({ group: 'Go to', href: `#/${c.id}/account/${b}`, html: `Account <b>${esc(b.slice(0, 16))}…</b> <span class="muted">from ${esc(t.slice(0, 8))}…</span>`, meta: 'EVM → Cosmos', ico: icon('M7 7h13l-3-3M17 17H4l3 3', 16) }); }
+    if (c.kind === 'substrate' && /^[1-9A-HJ-NP-Za-km-z]{45,50}$/.test(t)) out.push({ group: 'Go to', href: `#/${c.id}/account/${t}`, html: `Account <b>${esc(t.slice(0, 14))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
     if (!evm && t.startsWith(c.prefix + 'valoper1')) out.push({ group: 'Go to', href: `#/${c.id}/validator/${t}`, html: `Validator <b>${esc(t.slice(0, 18))}…</b>`, meta: c.name, ico: icon('M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 16) });
     else if (!evm && t.startsWith(c.prefix + '1')) out.push({ group: 'Go to', href: `#/${c.id}/account/${t}`, html: `Account <b>${esc(t.slice(0, 16))}…</b>`, meta: c.name, ico: icon('M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10', 16) });
     CHAINS.filter((x) => x.name.toLowerCase().includes(low) || x.short?.toLowerCase().includes(low) || x.id.includes(low)).slice(0, 3)

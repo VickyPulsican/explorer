@@ -510,6 +510,23 @@ def cursor(q):
     return tuple(map(int, b.split(":"))) if ":" in b else (int(b) if b else 1 << 62, 0)
 
 
+def evm_balance(S, h):
+    """free balance of an EVM (H160) account on Humanode's separate EVM ledger, if the runtime has one"""
+    def get():
+        r = S.sub().query("EvmSystem", "Account", [h]).value
+        return str((r or {}).get("data", {}).get("free", 0))
+    return S.cached(("evmbal", h), 30, get)
+
+
+def evm_link(S, a):
+    """native account -> the EVM address it claimed (EvmAccountsMapping), plus that address's EVM balance"""
+    h = S.cached(("nat2evm", a), 300, lambda: S.sub().query("EvmAccountsMapping", "EthereumAddresses", [a]).value)
+    if not h:
+        return None
+    h = h.lower() if isinstance(h, str) else "0x" + bytes(h).hex()
+    return {"address": h, "balance": evm_balance(S, h)}
+
+
 def route(S, db, p, q):
     meta = dict(db.execute("SELECT k, v FROM meta").fetchall())
     snap = json.loads(meta.get("snapshot") or "{}")
@@ -579,11 +596,19 @@ def route(S, db, p, q):
         authored = db.execute("SELECT COUNT(*), MAX(n) FROM blocks WHERE author=?", (a,)).fetchone()
         v = next((v for v in snap.get("validators", []) if v["address"] == a), None)
         d = (info or {}).get("data", {}) if isinstance(info, dict) else {}
+        evm = evm_link(S, a)
         return 200, {"address": a, "free": str(d.get("free")) if d else None, "reserved": str(d.get("reserved")) if d else None,
                      "frozen": str(d.get("frozen", d.get("misc_frozen"))) if d else None,
                      "nonce": (info or {}).get("nonce") if isinstance(info, dict) else None,
                      "validator": v, "blocks_authored": authored[0], "last_block": authored[1],
-                     "extrinsics": x, "transfers": t, "indexed_from": int(meta.get("back") or meta.get("from", 0))}, 10
+                     "extrinsics": x, "transfers": t, "indexed_from": int(meta.get("back") or meta.get("from", 0)),
+                     "evm": evm}, 10
+    if p[:1] == ["evm"] and len(p) == 2:
+        h = p[1].lower()
+        if not (len(h) == 42 and h.startswith("0x") and all(c in "0123456789abcdef" for c in h[2:])):
+            raise ValueError("bad evm address")
+        nat = S.cached(("evm2nat", h), 300, lambda: S.sub().query("EvmAccountsMapping", "Accounts", [h]).value)
+        return 200, {"evm": h, "native": nat or None, "balance": evm_balance(S, h)}, 60
     if p == ["uptime"]:
         cur = db.execute("SELECT MAX(sess) FROM blocks").fetchone()[0]
         if cur is None:

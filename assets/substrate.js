@@ -188,6 +188,7 @@ export async function subAccount(ctx, a) {
     ${v && c.id === 'humanode' ? `<a class="btn" href="https://validator.crxanode.com/validator/${encodeURIComponent(a)}" target="_blank" rel="noopener">Cycle & reward history ↗</a>` : ''}</div>
     <div class="grid4">${stat('Free balance', j.free ? units(j.free, c.decimals, 4) : '—', esc(c.symbol))}${stat('Reserved / frozen', j.reserved ? `${units(j.reserved, c.decimals, 2)} / ${units(j.frozen || '0', c.decimals, 2)}` : '—', esc(c.symbol))}
       ${stat('Role', v ? 'Validator' : 'Account', v ? (exp ? `bioauth ${exp} left` : 'fixed set') : `nonce ${fmt(j.nonce || 0)}`)}${stat('Blocks authored', fmt(j.blocks_authored), j.last_block ? `last ${fmt(j.last_block)}` : 'since indexing started')}</div>
+    ${addrCard(c, a, j.evm)}
     ${card(`<div class="sect"><h2>Signed extrinsics</h2></div>${j.extrinsics.length ? `<div class="tw"><table class="t">${xHead}<tbody>${j.extrinsics.map((x) => xRow(c, x, a)).join('')}</tbody></table></div>` : '<div class="pad muted">None since the indexer started.</div>'}`)}
     ${card(`<div class="sect"><h2>Transfers</h2></div>${j.transfers.length ? `<div class="tw"><table class="t">${tHead}<tbody>${j.transfers.map((t) => tRow(c, t, a)).join('')}</tbody></table></div>` : '<div class="pad muted">None since the indexer started.</div>'}`)}
     <p class="sub">History from block ${fmt(j.indexed_from)}.</p>`;
@@ -225,4 +226,26 @@ export async function subUptime(ctx) {
   }
   ctx.main.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-e]').forEach((x) => x.setAttribute('aria-selected', x === b)); show(+b.dataset.e); });
   await show(42);
+}
+
+/* ---------- native <-> EVM address (Humanode EvmAccountsMapping) ---------- */
+const copyBtn = (v) => `<button type="button" class="btn sm cpy" data-copy="${esc(v)}">Copy</button>`;
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-copy]'); if (!b) return; navigator.clipboard?.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500); });
+function addrCard(c, a, evm) {
+  return `<section class="card addrx"><div class="sect row sb"><h2>Addresses</h2><span class="muted small">native and EVM side of this account</span></div><div class="pad axgrid">
+    <div class="axrow"><span class="axk">Native (Substrate)</span><span class="m wrap">${esc(a)}</span>${copyBtn(a)}</div>
+    <div class="axrow"><span class="axk">EVM</span>${evm ? `<span class="m wrap">${esc(evm.address)}</span>${copyBtn(evm.address)}` : '<span class="muted">No EVM address linked yet</span>'}</div>
+    ${evm ? `<div class="axrow"><span class="axk">EVM balance</span><b>${evm.balance != null ? units(evm.balance, c.decimals, 4) + ' ' + esc(c.symbol) : '—'}</b></div>` : ''}
+    <p class="small muted">${evm ? 'Linked on chain through the EVM accounts mapping. The native and EVM balances are separate ledgers.' : `On ${esc(c.name)} an EVM address is not derived from the native one; it is linked only when the owner claims it on chain.`}</p></div></section>`;
+}
+export async function subEvm(ctx, h) {
+  const c = ctx.chain;
+  h = String(h).toLowerCase();
+  ctx.main.innerHTML = card('<div class="pad muted">Looking up the EVM address…</div>');
+  let j; try { j = await idx(c, '/v1/evm/' + h); } catch (e) { ctx.main.innerHTML = card(`<div class="pad err">Could not look this address up (${esc(e.message || e)}).</div>`); return; }
+  if (!ctx.current()) return;
+  if (j.native) { location.replace(`#/${c.id}/account/${j.native}`); return; }
+  ctx.main.innerHTML = `<div class="head"><div><h1>EVM address</h1><p class="sub m wrap">${esc(h)}</p></div></div>
+    <div class="grid4">${stat('EVM balance', j.balance != null ? units(j.balance, c.decimals, 4) : '—', esc(c.symbol))}${stat('Linked native account', 'None', 'not claimed on chain')}</div>
+    ${card(`<div class="pad small muted">This EVM address is not linked to a native ${esc(c.name)} account yet. Its balance lives on the EVM side only.</div>`)}`;
 }

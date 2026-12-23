@@ -24,6 +24,8 @@ export const CHAINS = [
   {
     id: 'genesisl1', logo: 'assets/logos/genesisl1.png', name: 'GenesisL1', short: 'L1', chainId: 'genesis_29-2', network: 'mainnet',
     links: { web: 'https://genesisl1.com', x: 'https://x.com/genesis_L1', telegram: 'https://t.me/Genesis_L1' }, coingecko: 'genesisl1',
+    dex: { chain: 'base', pair: '0xde9ba4084bf0733a9d69e42e71e5fd140179df71', label: 'wL1 / USDC on Base' },
+    statsUrls: ['https://api.gl1infra.online/gl1-stats.json', 'https://api.vicky.gl1infra.online/gl1-stats.json'],
     color: '#8b8b8b', denom: 'el1', symbol: 'L1', decimals: 18, prefix: 'genesis',
     guide: 'https://vickypulsican.com/guide.html?g=genesisl1-validator',
     about: 'GenesisL1 is a public, EVM-compatible Layer 1 for verifiable data, machine-learning models and digital assets. L1 is its native coin for gas, staking and governance.',
