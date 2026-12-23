@@ -351,21 +351,31 @@ def ecall(to, data):
     return ("eth_call", [{"to": to, "data": data}, "latest"])
 
 
-def chunked_batch(node, calls, size=60):
+def chunked_batch(node, calls, size=8, pause=0.3):
+    """Small batches with back-off: the node enforces an RPC rate limit, and the indexer shares it."""
     out = []
     for i in range(0, len(calls), size):
-        out += node.batch(calls[i:i + size])
+        for attempt in range(8):
+            try:
+                out += node.batch(calls[i:i + size])
+                break
+            except RuntimeError as e:
+                if "rate limit" not in str(e) or attempt == 7:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
+        if i + size < len(calls):
+            time.sleep(pause)
     return out
 
 
 def rb_nodes(S):
     def build():
-        gov, cand = S.node.batch([ecall(RB_NETCFG, "0xf80b5352"), ecall(RB_NETCFG, "0x06a49fce")])
+        gov, cand = chunked_batch(S.node, [ecall(RB_NETCFG, "0xf80b5352"), ecall(RB_NETCFG, "0x06a49fce")])
         gov, cand = dec_addrs(gov), dec_addrs(cand)
         allx = gov + [c for c in cand if c not in gov]
         cfg = chunked_batch(S.node, [ecall(RB_NETCFG, "0xa7c29b74" + pad_addr(a)) for a in allx])
         auth = chunked_batch(S.node, [ecall(RB_NETCFG, "0x77fd8b80" + pad_addr(a)) for a in allx])
-        extra = S.node.batch([ecall(RB_NETCFG, "0x86de71a0"), ecall(RB_NETCFG, "0x381a13c3"), ecall(RB_NETCFG, "0x76abda3c")])
+        extra = chunked_batch(S.node, [ecall(RB_NETCFG, "0x86de71a0"), ecall(RB_NETCFG, "0x381a13c3"), ecall(RB_NETCFG, "0x76abda3c")])
         nodes = []
         gs = set(gov)
         for a, c, au in zip(allx, cfg, auth):
@@ -380,12 +390,12 @@ def rb_nodes(S):
         return {"governors": len(gov), "candidates": len(allx) - len(gov), "nodes": nodes,
                 "pay_only_authorized": bool(int(extra[0], 16)), "paid_candidate_limit": int(extra[1], 16),
                 "authorized_total": int(extra[2], 16), "at": int(time.time())}
-    return S.cached(("rbnodes",), 120, build)
+    return S.cached(("rbnodes",), 600, build)
 
 
 def rb_node(S, a):
     def build():
-        cfg, au, bal, pend, wa, mn, mx, bonus, split, owed, faulty, jails, allowed = S.node.batch([
+        cfg, au, bal, pend, wa, mn, mx, bonus, split, owed, faulty, jails, allowed = chunked_batch(S.node, [
             ecall(RB_NETCFG, "0xa7c29b74" + pad_addr(a)), ecall(RB_NETCFG, "0x77fd8b80" + pad_addr(a)),
             ecall(RB_STAKING, "0x70a08231" + pad_addr(a)), ecall(RB_STAKING, "0xf3f43703" + pad_addr(a)),
             ecall(RB_STAKING, "0x7f69a534" + pad_addr(a)), ecall(RB_STAKING, "0x375b3c0a"), ecall(RB_STAKING, "0xea1b28e0"),
@@ -406,7 +416,7 @@ def rb_node(S, a):
             d["role"] = next((n["role"] for n in g["nodes"] if n["address"] == a), "not in set")
             d["pay_only_authorized"] = g["pay_only_authorized"]
         return d
-    return S.cached(("rbnode", a), 60, build)
+    return S.cached(("rbnode", a), 120, build)
 
 
 class Api(BaseHTTPRequestHandler):
