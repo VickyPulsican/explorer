@@ -1,5 +1,6 @@
 // Substrate chains (first: Humanode). Data from our own indexer API (indexer/substrate_indexer.py),
 // which reads a private node. The node is pruned, so history starts where the indexer started.
+import { dailyChart } from './achart.js';
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, avatar } from './util.js';
 import { units } from './evm.js';
@@ -61,12 +62,11 @@ export async function subOverview(ctx, badge) {
     <div id="humans"></div>
     <div id="since"></div>`;
   if (c.coingecko) marketCard(c, $('#market'));
-  idx(c, '/v1/daily?limit=120').then((j) => {
-    const d = (j.days || []).filter((x) => x.humans); if (d.length < 2 || !ctx.current()) return;
-    const max = Math.max(...d.map((x) => x.humans)), min = Math.min(...d.map((x) => x.humans)), lo = Math.max(0, min - (max - min) * 0.3 - 1);
-    $('#humans').innerHTML = card(`<div class="sect row sb"><h2>Verified humans</h2><span class="muted small">validators with an active bioauth, per day · now ${fmt(d[d.length - 1].humans)}</span></div>
-      <div class="pad"><div class="dbars">${d.map((x) => `<span title="${x.day}: ${fmt(x.humans)} verified humans" style="height:${Math.max(3, ((x.humans - lo) / Math.max(1, max - lo)) * 100)}%"></span>`).join('')}</div>
-      <div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
+  idx(c, '/v1/daily?limit=90').then((j) => {
+    const d = (j.days || []).slice().sort((x, y) => (x.day < y.day ? -1 : 1));
+    if (d.length < 2 || !ctx.current()) return;
+    dailyChart($('#humans'), d, [['humans', 'Verified humans', '#2dd4bf', 'level'], ['transfers', 'Transfers', '#60a5fa', 'flow'], ['signed', 'Signed extrinsics', '#a78bfa', 'flow'], ['blocks', 'Blocks', '#fbbf24', 'flow']],
+      { title: 'Network activity', sub: `last ${d.length} days, UTC · verified humans = validators with an active bioauth`, id: 'hm' });
   }).catch(() => {});
   async function tick(first) {
     try {
