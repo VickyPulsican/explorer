@@ -29,7 +29,7 @@ export async function gl1Extras(c, el) {
   const chg = dex ? Number(dex.priceChange?.h24 || 0) : 0;
   $('#gx-top').innerHTML = `
     <div class="gx-c"><span class="gx-ic" style="--c:#38bdf8">${icon(IC.users, 16)}</span><span class="gx-l">L1 holders</span>
-      <b>${h ? fmt(h.at_least_1) : '—'}</b><small>${h ? `wallets with at least 1 ${esc(c.symbol)} · ${fmt(h.any)} hold any · ${fmt(h.at_least_1000)} hold 1,000+` : 'counted from our node every 6 hours'}</small></div>
+      <b>${h ? fmt(h.at_least_1) : '—'}</b><small>${h ? `wallets with 1+ ${esc(c.symbol)} in wallet or staked · ${fmt(h.at_least_1000)} hold 1,000+${h.stakers ? ` · ${fmt(h.stakers)} stakers` : ''}` : 'counted from our node every 6 hours'}</small></div>
     <div class="gx-c"><span class="gx-ic" style="--c:#2dd4bf">${icon(IC.lock, 16)}</span><span class="gx-l">Total ${esc(c.symbol)} staked</span>
       <b>${p?.bonded ? short(p.bonded) : '—'}${pct ? ` <em>${pct.toFixed(1)}%</em>` : ''}</b><small>${p?.supply ? `of ${short(p.supply)} ${esc(c.symbol)} supply` : '&nbsp;'}</small>
       ${pct ? `<div class="gx-bar"><span style="width:${pct.toFixed(1)}%"></span></div>` : ''}</div>

@@ -3,7 +3,7 @@
 
 Runs from cron on each GenesisL1 public RPC node. Reads this node's Apache access logs for the
 last 24 hours (requests, unique client IPs, data served, per hour) and, where HOLDERS=1, counts
-L1 holders from the node's own REST (every 6 hours). Writes one small JSON file that Apache serves
+L1 holders (wallet balance + staked) from the node's own REST (every 6 hours). Writes one small JSON file that Apache serves
 at /gl1-stats.json on the node's api vhost. Read-only on the node; no IPs are published, only counts.
 
 Environment (all optional):
@@ -71,31 +71,59 @@ def traffic(now):
     return {"total": total, "services": per, "hourly": hours}
 
 
-def holders(prev):
-    if prev and time.time() - prev.get("at", 0) < 6 * 3600:
-        return prev
-    one = 10 ** 18
-    key, n, n1, n1000, pages = None, 0, 0, 0, 0
+def _get(path):
+    with urllib.request.urlopen(REST + path, timeout=60) as r:
+        return json.load(r)
+
+
+def _paged(path, field, limit=1000):
+    key, pages = None, 0
     while True:
-        url = f"{REST}/cosmos/bank/v1beta1/denom_owners/{DENOM}?pagination.limit=1000"
+        url = f"{path}{'&' if '?' in path else '?'}pagination.limit={limit}"
         if key:
             url += "&pagination.key=" + urllib.parse.quote(key)
-        with urllib.request.urlopen(url, timeout=30) as r:
-            j = json.load(r)
-        for o in j.get("denom_owners", []):
-            a = int(o["balance"]["amount"])
-            n += 1
-            n1 += a >= one
-            n1000 += a >= 1000 * one
+        j = _get(url)
+        yield from j.get(field, [])
         key = (j.get("pagination") or {}).get("next_key")
         pages += 1
-        if not key or pages > 500:
-            break
+        if not key or pages > 1000:
+            return
         time.sleep(0.3)  # gentle on the node
-    return {"at": int(time.time()), "any": n, "at_least_1": n1, "at_least_1000": n1000}
+
+
+def holders(prev):
+    # v2 = wallet balance + staked L1 per address; recount every 6 hours
+    if prev and prev.get("v") == 2 and time.time() - prev.get("at", 0) < 6 * 3600:
+        return prev
+    one = 10 ** 18
+    liquid, staked = {}, {}
+    for o in _paged(f"/cosmos/bank/v1beta1/denom_owners/{DENOM}", "denom_owners"):
+        liquid[o["address"]] = int(o["balance"]["amount"])
+    for v in _paged("/cosmos/staking/v1beta1/validators", "validators", 500):
+        if int(v.get("tokens") or 0) == 0:
+            continue
+        op = v["operator_address"]
+        for d in _paged(f"/cosmos/staking/v1beta1/validators/{op}/delegations", "delegation_responses"):
+            amt = int(float(d["balance"]["amount"]))
+            if amt:
+                who = d["delegation"]["delegator_address"]
+                staked[who] = staked.get(who, 0) + amt
+    tot = dict(liquid)
+    for k, a in staked.items():
+        tot[k] = tot.get(k, 0) + a
+    vals = list(tot.values())
+    return {"v": 2, "at": int(time.time()), "any": len(vals),
+            "at_least_1": sum(a >= one for a in vals), "at_least_1000": sum(a >= 1000 * one for a in vals),
+            "stakers": len(staked)}
 
 
 def main():
+    import fcntl
+    lock = open("/tmp/gl1stats.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a long holder count must not overlap the next cron run
+    except OSError:
+        return
     now = time.time()
     prev = {}
     try:
