@@ -658,17 +658,24 @@ def route(S, db, p, q):
         def build():
             today = int(time.time()) // 86400 * 86400
             res = []
+            done = S.__dict__.setdefault("_days", {})  # finished UTC days never change: compute each once
             for d in range(days - 1, -1, -1):
                 t0 = today - d * 86400
+                key = time.strftime("%Y-%m-%d", time.gmtime(t0))
+                if d > 0 and key in done:
+                    res.append(done[key])
+                    continue
                 b = day_bounds(db, t0, t0 + 86400)
                 row = {"day": time.strftime("%Y-%m-%d", time.gmtime(t0)), "txs": 0, "active": 0, "contracts": 0, "failed": 0, "fees": 0}
                 if b:
-                    r = db.execute("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0), SUM(CAST(fee AS REAL)) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
+                    r = db.execute("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0), SUM(CAST(fee AS REAL)) FROM txs INDEXED BY txs_n WHERE n BETWEEN ? AND ?", b).fetchone()
                     row.update(txs=r[0], active=r[1], contracts=r[2], failed=r[3] or 0, fees=round((r[4] or 0) / 1e18, 4))
+                if d > 0 and b and int(meta.get("back", 0)) < b[0]:
+                    done[key] = row
                 res.append(row)
             return res
         hit = S.cache.get(("activity", days))
-        if hit and time.time() - hit[0] < 1800:
+        if hit and time.time() - hit[0] < 300:
             res = hit[1]
         else:
             res = build()
@@ -681,7 +688,7 @@ def route(S, db, p, q):
         b = day_bounds(db, t0, t0 + 86400)
         today = {"blocks": 0, "txs": 0, "fees": 0}
         if b:
-            r = db.execute("SELECT COUNT(*), SUM(CAST(fee AS REAL)) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
+            r = db.execute("SELECT COUNT(*), SUM(CAST(fee AS REAL)) FROM txs INDEXED BY txs_n WHERE n BETWEEN ? AND ?", b).fetchone()
             today = {"blocks": b[1] - b[0] + 1, "txs": r[0], "fees": round((r[1] or 0) / 1e18, 4)}
         return 200, {"blocks": last, "today": today, "now": int(time.time())}, 3
     if p == ["nodes"]:
