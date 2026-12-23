@@ -763,6 +763,15 @@ def main():
         srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
         srv.metrics_url = a.metrics or None
         threading.Thread(target=lambda: rb_nodes(srv), daemon=True).start()  # warm the node list
+        def warm_activity():  # the first 30-day pass is slow on a big database: do it before any visitor asks
+            try:
+                db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True, timeout=30)
+                db.row_factory = sqlite3.Row
+                route(srv, db, ["activity"], {"days": "30"})
+                db.close()
+            except Exception as e:
+                print(f"activity warm-up failed: {e}", file=sys.stderr, flush=True)
+        threading.Thread(target=warm_activity, daemon=True).start()
         print(f"API on http://{a.listen}", flush=True)
         srv.serve_forever()
 
