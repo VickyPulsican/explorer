@@ -9,7 +9,7 @@ const DAPP = 'https://node-ops.dapp.redbelly.network/';
 const day = (t) => t ? new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const sh = (a) => a ? `${a.slice(0, 8)}…${a.slice(-4)}` : '—';
 const rb = (w, d = 2) => units(w, 18, d);
-const chip = (n) => n.role === 'governor' ? '<span class="nchip gov">Governor</span>' : '<span class="nchip cand">Candidate</span>';
+const chip = (n) => n.role === 'governor' ? '<span class="nchip gov">Governor</span>' : n.role === 'jailed' ? '<span class="nchip bad">Jailed</span>' : n.role === 'tombstoned' ? '<span class="nchip bad">Tombstoned</span>' : '<span class="nchip cand">Candidate</span>';
 const span = (t) => { const s = Math.max(0, Date.now() / 1000 - t), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d}d ${h}h` : `${h}h`; };
 
 export async function rbNodes(ctx) {
@@ -24,7 +24,7 @@ export async function rbNodes(ctx) {
   let r;
   try { r = await idx(c, '/v1/nodes'); } catch { $('#nsum').innerHTML = card(`<div class="pad err">The node list is being read from the chain right now (it takes about 20 seconds after a restart). This page retries on its own.</div>`); setTimeout(() => { if (ctx.current()) rbNodes(ctx); }, 8000); return; }
   if (!ctx.current()) return;
-  const N = r.nodes;
+  const N = r.nodes, X = [...(r.jailed || []), ...(r.tombstoned || [])], LIM = r.paid_candidate_limit || 400;
   $('#nsum').innerHTML = [
     ['Governors', fmt(r.governors), 'seated in consensus now'],
     ['Candidates', fmt(r.candidates), `paid set up to ${fmt(r.paid_candidate_limit)}`],
@@ -32,21 +32,21 @@ export async function rbNodes(ctx) {
     ['Pay rule', r.pay_only_authorized ? 'On' : 'Not yet', r.pay_only_authorized ? 'only authorized candidates are paid' : 'from early 2027 only authorized candidates are paid'],
   ].map(([l, v, n]) => `<div class="card stat"><span class="lbl">${l}</span><span class="val">${v}</span><span class="note">${n}</span></div>`).join('');
   let tab = 'all';
-  const cnt = { all: N.length, governor: N.filter((n) => n.role === 'governor').length, candidate: N.filter((n) => n.role === 'candidate').length, auth: N.filter((n) => n.authorized).length };
-  $('#ntabs').innerHTML = [['all', 'All nodes'], ['governor', 'Governors'], ['candidate', 'Candidates'], ['auth', 'Put forward']]
+  const cnt = { all: N.length, governor: N.filter((n) => n.role === 'governor').length, candidate: N.filter((n) => n.role === 'candidate').length, auth: N.filter((n) => n.authorized).length, jailed: (r.jailed || []).length, tombstoned: (r.tombstoned || []).length };
+  $('#ntabs').innerHTML = [['all', 'All nodes'], ['governor', 'Governors'], ['candidate', 'Candidates'], ['auth', 'Put forward'], ['jailed', 'Jailed'], ...(cnt.tombstoned ? [['tombstoned', 'Tombstoned']] : [])]
     .map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-nt="${k}">${l} <span class="tcount">${fmt(cnt[k])}</span></button>`).join('');
   const row = (n) => {
     const tag = OURS[n.host];
     return `<tr class="${tag ? 'mine' : ''}" data-a="${n.address}"><td class="m muted">#${n.id ?? '—'}</td>
       <td><a class="nhost" href="#/${c.id}/node/${n.address}">${tag ? avatar(tag, '', 'sm') : `<span class="nav-dot ${n.redbelly ? 'rb' : ''}"></span>`}<span><b>${esc(n.host || sh(n.address))}${tag ? ` <span class="you">${esc(tag)}</span>` : ''}</b></span></a></td>
-      <td>${chip(n)}</td><td>${n.authorized ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'}</td>
-      <td class="r muted">${day(n.registered)}</td><td class="r muted">${n.role === 'governor' ? (n.last_governor ? `<span class="ok">since ${day(n.last_governor)}</span> <small>(${span(n.last_governor)})</small>` : '<span class="ok">now</span>') : n.last_governor ? day(n.last_governor) : 'never'}</td></tr>`;
+      <td>${chip(n)}${n.queue ? `<small class="qpos ${n.queue <= LIM ? 'in' : ''}" title="Place in the candidate queue; the first ${LIM} are paid">#${n.queue} in queue</small>` : ''}</td><td>${n.authorized ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'}</td>
+      <td class="r muted">${day(n.registered)}</td><td class="r muted">${n.role === 'jailed' ? `<span class="bad">jailed ${day(n.jailed_at)}</span><small> · ${n.jailings}× · free after ${day(n.jailed_at + n.days_to_serve * 86400)}</small>` : n.role === 'tombstoned' ? '<span class="bad">removed for good</span>' : n.role === 'governor' ? (n.last_governor ? `<span class="ok">since ${day(n.last_governor)}</span> <small>(${span(n.last_governor)})</small>` : '<span class="ok">now</span>') : n.last_governor ? day(n.last_governor) : 'never'}</td></tr>`;
   };
   const draw = () => {
     const q = $('#nq').value.trim().toLowerCase();
-    const L = N.filter((n) => (tab === 'all' || (tab === 'auth' ? n.authorized : n.role === tab)) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
+    const L = (tab === 'jailed' || tab === 'tombstoned' ? X : N).filter((n) => (tab === 'all' || (tab === 'auth' ? n.authorized : n.role === tab)) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
       .sort((a, b) => (OURS[b.host] ? 1 : 0) - (OURS[a.host] ? 1 : 0) || (a.role === b.role ? 0 : a.role === 'governor' ? -1 : 1) || (a.id ?? 1e9) - (b.id ?? 1e9));
-    $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
+    $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor / jail</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
       : '<div class="pad muted">No node matches.</div>'));
   };
   ctx.main.querySelectorAll('[data-nt]').forEach((b) => b.onclick = () => { tab = b.dataset.nt; ctx.main.querySelectorAll('[data-nt]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(); });
@@ -117,6 +117,7 @@ export async function rbNode(ctx, a) {
         <div class="kv"><span>Faulty downgrades</span><b class="${n.faulty_downgrades ? 'warnt' : ''}">${n.faulty_downgrades} of 5 before jail</b></div>
         <div class="kv"><span>Jailings</span><b class="${n.jailings ? 'bad' : ''}">${n.jailings} of 5 before tombstone</b></div>
         ${n.role === 'governor' ? `<div class="kv"><span>Governor since</span><b class="ok">${n.last_governor ? `${day(n.last_governor)} · ${span(n.last_governor)}` : 'now'}</b></div>` : `<div class="kv"><span>Last a governor</span><b>${n.last_governor ? `${day(n.last_governor)} (${span(n.last_governor)} ago)` : 'Never'}</b></div>`}
+        ${n.queue ? `<div class="kv"><span>Candidate queue</span><b>#${n.queue} of ${n.queue_size} · ${n.queue <= (n.paid_candidate_limit || 400) ? '<span class="ok">inside the paid set</span>' : '<span class="warnt">outside the paid set</span>'}</b></div>` : ''}
         <div class="kv"><span>Seat rotation</span><b>random draw each reconfiguration round</b></div>
         <div class="kv"><span>Registered</span><b>${day(n.registered)}</b></div>
         <div class="kv"><span>Voting address</span><b class="m">${sh(n.signer)}</b></div>

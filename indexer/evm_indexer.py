@@ -316,6 +316,7 @@ RB_NETCFG = "0xbf2a2354024774d3184265ac2c8ae73eaba3f43d"   # NetworkConfiguratio
 RB_STAKING = "0x7b4727c68a6362db9630b13abb4da84e5d76afb7"  # StakingDeposit
 RB_RWITHDRAW = "0x13358157f9405af7e0667f161b65485262796c1a"  # RedbellyWithdrawContract
 RB_JAILED = "0xd9af5eaed22987e5abb1649996c89b899ce70a7f"   # JailedNodesUpgradeable
+RB_TOMB = "0x9b2a8f1912de515364480483a4494ebd29b4944d"     # TombstonedNodesUpgradeable
 
 
 def _w(h):
@@ -329,9 +330,10 @@ def dec_addrs(h):
     return ["0x" + x[24:] for x in w[2:2 + n]]
 
 
-def dec_nodecfg(h):
-    w = _w(h)
-    t0 = int(w[0], 16) // 32
+def dec_nodecfg(h, w=None, t0=None):
+    if w is None:
+        w = _w(h)
+        t0 = int(w[0], 16) // 32
     f = lambda i: w[t0 + i]
     def dyn(i):
         s = t0 + int(f(i), 16) // 32
@@ -341,6 +343,13 @@ def dec_nodecfg(h):
     return {"registered": int(f(0), 16), "id": int(f(1), 16), "address": "0x" + f(5)[24:], "signer": "0x" + f(6)[24:],
             "host": host, "exit": int(f(8), 16), "bls_set": len(dyn(9)) > 0, "identity_set": int(f(10), 16) != 0,
             "owner": "0x" + f(11)[24:], "last_governor": int(f(12), 16)}
+
+
+def dec_nodecfg_list(h):
+    w = _w(h)
+    a = int(w[0], 16) // 32
+    n = int(w[a], 16)
+    return [dec_nodecfg(None, w, a + 1 + int(w[a + 1 + i], 16) // 32) for i in range(n)]
 
 
 def pad_addr(a):
@@ -375,7 +384,19 @@ def rb_nodes(S):
         allx = gov + [c for c in cand if c not in gov]
         cfg = chunked_batch(S.node, [ecall(RB_NETCFG, "0xa7c29b74" + pad_addr(a)) for a in allx])
         auth = chunked_batch(S.node, [ecall(RB_NETCFG, "0x77fd8b80" + pad_addr(a)) for a in allx])
-        extra = chunked_batch(S.node, [ecall(RB_NETCFG, "0x86de71a0"), ecall(RB_NETCFG, "0x381a13c3"), ecall(RB_NETCFG, "0x76abda3c")])
+        extra = chunked_batch(S.node, [ecall(RB_NETCFG, "0x86de71a0"), ecall(RB_NETCFG, "0x381a13c3"), ecall(RB_NETCFG, "0x76abda3c"),
+                                       ecall(RB_NETCFG, "0x4af23531"), ecall(RB_JAILED, "0xd8fffd4d"), ecall(RB_TOMB, "0x86b1c2ae")])
+        queue = {x: i + 1 for i, x in enumerate(dec_addrs(extra[3]))}
+        jailed = dec_nodecfg_list(extra[4])
+        tombstoned = dec_nodecfg_list(extra[5])
+        ten = chunked_batch(S.node, [ecall(RB_JAILED, "0xd7ea0a75" + pad_addr(j["address"])) for j in jailed]) if jailed else []
+        cnt = chunked_batch(S.node, [ecall(RB_JAILED, "0x154c1c64" + pad_addr(j["address"])) for j in jailed]) if jailed else []
+        for j, t, k in zip(jailed, ten, cnt):
+            tw = _w(t)
+            j.update(role="jailed", jailed_at=int(tw[0], 16), days_to_serve=int(tw[1], 16), released_at=int(tw[2], 16),
+                     jailings=int(k, 16), redbelly=j["host"].endswith(".mainnet.redbelly.network"), authorized=False)
+        for t in tombstoned:
+            t.update(role="tombstoned", redbelly=t["host"].endswith(".mainnet.redbelly.network"), authorized=False)
         nodes = []
         gs = set(gov)
         for a, c, au in zip(allx, cfg, auth):
@@ -386,8 +407,11 @@ def rb_nodes(S):
             d["role"] = "governor" if a in gs else "candidate"
             d["authorized"] = bool(int(au, 16)) if au and au != "0x" else False
             d["redbelly"] = d.get("host", "").endswith(".mainnet.redbelly.network")
+            if a in queue:
+                d["queue"] = queue[a]
             nodes.append(d)
-        return {"governors": len(gov), "candidates": len(allx) - len(gov), "nodes": nodes,
+        return {"governors": len(gov), "candidates": len(allx) - len(gov), "nodes": nodes, "jailed": jailed, "tombstoned": tombstoned,
+                "queue_size": len(queue),
                 "pay_only_authorized": bool(int(extra[0], 16)), "paid_candidate_limit": int(extra[1], 16),
                 "authorized_total": int(extra[2], 16), "at": int(time.time())}
     # stale-while-revalidate: the list takes ~15 s to read (node rate limit), so never make a visitor wait for it
@@ -435,7 +459,11 @@ def rb_node(S, a):
                  owed=str(int(owed, 16)), faulty_downgrades=int(faulty, 16), jailings=int(jails, 16), allowed=bool(int(allowed, 16)))
         g = rb_nodes(S)
         if g:
-            d["role"] = next((n["role"] for n in g["nodes"] if n["address"] == a), "not in set")
+            me = next((n for n in g["nodes"] if n["address"] == a), None)
+            d["role"] = me["role"] if me else ("jailed" if any(j["address"] == a for j in g.get("jailed", [])) else "not in set")
+            d["queue"] = me.get("queue") if me else None
+            d["queue_size"] = g.get("queue_size")
+            d["paid_candidate_limit"] = g.get("paid_candidate_limit")
             d["pay_only_authorized"] = g["pay_only_authorized"]
         return d
     return S.cached(("rbnode", a), 120, build)

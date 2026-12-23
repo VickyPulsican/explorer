@@ -808,3 +808,4 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .ready li.ok i{background:rgba(45,212,191,.16);color:#2dd4bf}.ready li.no{border-color:rgba(245,184,74,.4)}.ready li.no i{background:rgba(245,184,74,.18);color:var(--warn)}
 .warnt{color:var(--warn)}
 .tcount{font-size:11px;opacity:.7;margin-left:4px;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--chip) 70%,transparent)}
+.qpos{display:block;font-size:10.5px;color:var(--muted);margin-top:3px}.qpos.in{color:#2dd4bf}
