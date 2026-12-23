@@ -272,7 +272,7 @@ async function rbPanel(ctx) {
   if (!ctx.current() || !n || (!n.metrics && n.price_usd == null)) return;
   const m = n.metrics || {};
   const tiles = [
-    ['Governors', m.governor_count != null ? fmt(m.governor_count) : '—', n.last_rotation ? `last rotation ${ts(n.last_rotation).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'nodes running consensus', 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z'],
+    ['Governors', m.governor_count != null ? fmt(m.governor_count) : '—', 'nodes running consensus · <a href="#/' + c.id + '/nodes">see all →</a>', 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z'],
     ['Superblock', m.super_block_index != null ? '#' + fmt(m.super_block_index) : '—', 'DBFT round, final on commit', 'M21 16V8l-9-5-9 5v8l9 5 9-5z'],
     ['RBNT price', usd(n.price_usd), n.price_ts ? 'on-chain feed · ' + ago(ts(n.price_ts)) : 'on-chain feed', 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'],
     ['Transfer cost', usd(n.transfer_usd), 'a plain 21,000-gas send', 'M7 7h13l-3-3M17 17H4l3 3'],

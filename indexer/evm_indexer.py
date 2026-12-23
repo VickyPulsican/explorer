@@ -311,6 +311,104 @@ def day_bounds(db, t0, t1):
     return (a, b) if b >= a else None
 
 
+# ---- Redbelly node registry (official mainnet contracts, all proxies; read-only eth_call) ----
+RB_NETCFG = "0xbf2a2354024774d3184265ac2c8ae73eaba3f43d"   # NetworkConfiguration
+RB_STAKING = "0x7b4727c68a6362db9630b13abb4da84e5d76afb7"  # StakingDeposit
+RB_RWITHDRAW = "0x13358157f9405af7e0667f161b65485262796c1a"  # RedbellyWithdrawContract
+RB_JAILED = "0xd9af5eaed22987e5abb1649996c89b899ce70a7f"   # JailedNodesUpgradeable
+
+
+def _w(h):
+    b = h[2:] if h.startswith("0x") else h
+    return [b[i:i + 64] for i in range(0, len(b), 64)]
+
+
+def dec_addrs(h):
+    w = _w(h)
+    n = int(w[1], 16)
+    return ["0x" + x[24:] for x in w[2:2 + n]]
+
+
+def dec_nodecfg(h):
+    w = _w(h)
+    t0 = int(w[0], 16) // 32
+    f = lambda i: w[t0 + i]
+    def dyn(i):
+        s = t0 + int(f(i), 16) // 32
+        ln = int(w[s], 16)
+        return "".join(w[s + 1:s + 1 + (ln + 31) // 32])[:ln * 2]
+    host = bytes.fromhex(dyn(7)).decode("utf-8", "replace")
+    return {"registered": int(f(0), 16), "id": int(f(1), 16), "address": "0x" + f(5)[24:], "signer": "0x" + f(6)[24:],
+            "host": host, "exit": int(f(8), 16), "bls_set": len(dyn(9)) > 0, "identity_set": int(f(10), 16) != 0,
+            "owner": "0x" + f(11)[24:], "last_governor": int(f(12), 16)}
+
+
+def pad_addr(a):
+    return a.lower()[2:].rjust(64, "0")
+
+
+def ecall(to, data):
+    return ("eth_call", [{"to": to, "data": data}, "latest"])
+
+
+def chunked_batch(node, calls, size=60):
+    out = []
+    for i in range(0, len(calls), size):
+        out += node.batch(calls[i:i + size])
+    return out
+
+
+def rb_nodes(S):
+    def build():
+        gov, cand = S.node.batch([ecall(RB_NETCFG, "0xf80b5352"), ecall(RB_NETCFG, "0x06a49fce")])
+        gov, cand = dec_addrs(gov), dec_addrs(cand)
+        allx = gov + [c for c in cand if c not in gov]
+        cfg = chunked_batch(S.node, [ecall(RB_NETCFG, "0xa7c29b74" + pad_addr(a)) for a in allx])
+        auth = chunked_batch(S.node, [ecall(RB_NETCFG, "0x77fd8b80" + pad_addr(a)) for a in allx])
+        extra = S.node.batch([ecall(RB_NETCFG, "0x86de71a0"), ecall(RB_NETCFG, "0x381a13c3"), ecall(RB_NETCFG, "0x76abda3c")])
+        nodes = []
+        gs = set(gov)
+        for a, c, au in zip(allx, cfg, auth):
+            try:
+                d = dec_nodecfg(c)
+            except Exception:
+                d = {"address": a, "host": "", "id": None}
+            d["role"] = "governor" if a in gs else "candidate"
+            d["authorized"] = bool(int(au, 16)) if au and au != "0x" else False
+            d["redbelly"] = d.get("host", "").endswith(".mainnet.redbelly.network")
+            nodes.append(d)
+        return {"governors": len(gov), "candidates": len(allx) - len(gov), "nodes": nodes,
+                "pay_only_authorized": bool(int(extra[0], 16)), "paid_candidate_limit": int(extra[1], 16),
+                "authorized_total": int(extra[2], 16), "at": int(time.time())}
+    return S.cached(("rbnodes",), 120, build)
+
+
+def rb_node(S, a):
+    def build():
+        cfg, au, bal, pend, wa, mn, mx, bonus, split, owed, faulty, jails, allowed = S.node.batch([
+            ecall(RB_NETCFG, "0xa7c29b74" + pad_addr(a)), ecall(RB_NETCFG, "0x77fd8b80" + pad_addr(a)),
+            ecall(RB_STAKING, "0x70a08231" + pad_addr(a)), ecall(RB_STAKING, "0xf3f43703" + pad_addr(a)),
+            ecall(RB_STAKING, "0x7f69a534" + pad_addr(a)), ecall(RB_STAKING, "0x375b3c0a"), ecall(RB_STAKING, "0xea1b28e0"),
+            ecall(RB_RWITHDRAW, "0xceb09448" + pad_addr(a)), ecall(RB_RWITHDRAW, "0x05692192" + pad_addr(a)),
+            ecall(RB_RWITHDRAW, "0xdf18e047" + pad_addr(a)), ecall(RB_JAILED, "0xdb2bed23" + pad_addr(a)),
+            ecall(RB_JAILED, "0x154c1c64" + pad_addr(a)), ecall("0xcb385cd90ca6b219798f57b4a7958897e91a9163", "0xbabcc539" + pad_addr(a))])
+        d = dec_nodecfg(cfg)
+        if not d["id"]:
+            return None
+        bw, sw, pw = _w(bonus), _w(split), _w(pend)
+        d.update(authorized=bool(int(au, 16)), stake=str(int(bal, 16)), min_stake=str(int(mn, 16)), max_stake=str(int(mx, 16)),
+                 withdraw_address="0x" + _w(wa)[0][24:], pending_withdrawal=str(int(pw[0], 16)), pending_unlock=int(pw[1], 16),
+                 redbelly_bonus=str(int(bw[0], 16)), operator_principal=str(int(bw[1], 16)), sponsored_since=int(bw[2], 16),
+                 withdrawable=str(max(0, int(bal, 16) - max(int(bw[0], 16), int(mn, 16)))), exit_to_node=str(int(sw[1], 16)), exit_to_treasury=str(int(sw[2], 16)),
+                 owed=str(int(owed, 16)), faulty_downgrades=int(faulty, 16), jailings=int(jails, 16), allowed=bool(int(allowed, 16)))
+        g = rb_nodes(S)
+        if g:
+            d["role"] = next((n["role"] for n in g["nodes"] if n["address"] == a), "not in set")
+            d["pay_only_authorized"] = g["pay_only_authorized"]
+        return d
+    return S.cached(("rbnode", a), 60, build)
+
+
 class Api(BaseHTTPRequestHandler):
     server_version = "evm-api"
     sys_version = ""
@@ -526,6 +624,12 @@ def route(S, db, p, q):
             r = db.execute("SELECT COUNT(*), SUM(CAST(fee AS REAL)) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
             today = {"blocks": b[1] - b[0] + 1, "txs": r[0], "fees": round((r[1] or 0) / 1e18, 4)}
         return 200, {"blocks": last, "today": today, "now": int(time.time())}, 3
+    if p == ["nodes"]:
+        r = rb_nodes(S)
+        return (200, r, 60) if r else (503, {"error": "node registry not available"}, 10)
+    if p[:1] == ["node"] and len(p) == 2 and is_addr(p[1]):
+        r = rb_node(S, p[1].lower())
+        return (200, r, 30) if r else (404, {"error": "not a registered node address"}, 60)
     return 404, {"error": "unknown path"}, 60
 
 

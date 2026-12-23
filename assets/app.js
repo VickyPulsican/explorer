@@ -13,6 +13,7 @@ import { viewHome } from './home.js';
 import { openDelegate, walletOf, providerOf, pickWallet, onWallet, disconnect, autoReconnect, errHtml } from './delegate.js';
 import { linksRow, marketCard, liveness, paramsGrid } from './overview-extra.js';
 import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens, evmToken, evmBlockTime } from './evm.js';
+import { rbNodes, rbNode } from './rbnodes.js';
 import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
@@ -27,13 +28,14 @@ const PAGES = [
   ['governance', 'Governance', 'M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-7 10 7z'],
   ['upgrades', 'Upgrade board', 'M12 19V5M5 12l7-7 7 7'],
   ['tokens', 'Tokens', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9h6M12 9v7'],
+  ['nodes', 'Nodes', 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01'],
   ['endpoints', 'Endpoints', 'M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v.01'],
 ];
 
 // EVM chains have their own, shorter menu
-const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'endpoints'];
+const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'nodes', 'endpoints'];
 const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'uptime', 'endpoints'];
-const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens');
+const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k) && (k !== 'nodes' || c.nodes)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens' && k !== 'nodes');
 const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate';
 let route = { chain: CHAINS[0], page: 'overview' };
 
@@ -48,6 +50,7 @@ function parse() {
   if (p === 'proposal' && arg) return { chain, page: 'governance', sub: 'proposal', arg };
   if (p === 'address' && arg) return { chain, page: 'overview', sub: 'address', arg };
   if (p === 'token' && arg) return { chain, page: 'tokens', sub: 'token', arg };
+  if (p === 'node' && arg && chain.nodes) return { chain, page: 'nodes', sub: 'node', arg };
   const page = pagesOf(chain).some(([k]) => k === p) ? p : 'overview';
   return { chain, page };
 }
@@ -133,7 +136,7 @@ async function renderStatus() {
   const st = !h.at ? ['wait', 'Checking'] : ok ? ['live', 'Healthy'] : any ? ['wait', 'Degraded'] : ['bad', 'Offline'];
   const next = h.at ? Math.max(0, 60 - Math.round((Date.now() - h.at) / 1000)) : null;
   let bt = '';
-  try { bt = (await (c.kind === 'evm' ? evmBlockTime(c) : c.kind === 'substrate' ? subBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {}
+  if (c.kind !== 'evm') try { bt = (await (c.kind === 'substrate' ? subBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {} // Redbelly makes blocks only on demand: no meaningful average
   el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b></span>`;
   el.title = `${st[1]}${bt ? ` · average block ${bt}` : ''}${next !== null ? ` · next check in ${next}s` : ''}`;
 }
@@ -341,7 +344,8 @@ function go() {
     if (r.sub === 'tx') return evmTx(ctx, r.arg);
     if (r.sub === 'address') return evmAddress(ctx, r.arg);
     if (r.sub === 'token') return evmToken(ctx, r.arg);
-    return ({ overview: () => evmOverview(ctx, badge(r.chain, 'xl')), blocks: () => evmBlocks(ctx), txs: () => evmTxs(ctx), tokens: () => evmTokens(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+    if (r.sub === 'node') return rbNode(ctx, r.arg);
+    return ({ overview: () => evmOverview(ctx, badge(r.chain, 'xl')), blocks: () => evmBlocks(ctx), txs: () => evmTxs(ctx), tokens: () => evmTokens(ctx), nodes: () => rbNodes(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
   if (r.sub === 'block') return viewBlock(ctx, r.arg);

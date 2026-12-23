@@ -1,0 +1,122 @@
+// Redbelly nodes: governors and candidates from the network's own registry (NetworkConfiguration),
+// and a per-node card (stake, rewards, Redbelly-funded vesting, standing, readiness). Read-only, via our indexer API.
+import { idx } from './net.js';
+import { $, esc, fmt, card, avatar, bar } from './util.js';
+import { units } from './evm.js';
+
+const OURS = { 'vickyrbnt.online': 'Vicky_Pulsican' }; // only our own public node gets a name tag
+const DAPP = 'https://node-ops.dapp.redbelly.network/';
+const day = (t) => t ? new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const sh = (a) => a ? `${a.slice(0, 8)}…${a.slice(-4)}` : '—';
+const rb = (w, d = 2) => units(w, 18, d);
+const chip = (n) => n.role === 'governor' ? '<span class="nchip gov">Governor</span>' : '<span class="nchip cand">Candidate</span>';
+const span = (t) => { const s = Math.max(0, Date.now() / 1000 - t), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d}d ${h}h` : `${h}h`; };
+
+export async function rbNodes(ctx) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Nodes</h1><p class="sub">Every registered ${esc(c.name)} node, read live from the network's own registry contract.</p></div></div>
+    <div id="nsum" class="grid4">${card('<div class="pad muted">Loading the registry…</div>')}</div>
+    <section class="card nfind"><div class="pad row sb"><div><b>Check a node</b><p class="small muted">Paste a node address, or type a hostname, to open its stake, rewards, vesting and readiness card.</p></div>
+      <form id="nf" class="rbform" autocomplete="off"><input id="ni" class="m" placeholder="0x… node address or hostname" spellcheck="false" aria-label="Node address or hostname"><button class="btn primary" type="submit">Open</button></form></div></section>
+    <div class="utools"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-nt="governor">Governors</button><button type="button" role="tab" aria-selected="false" data-nt="candidate">Candidates</button><button type="button" role="tab" aria-selected="false" data-nt="auth">Put forward</button></div>
+      <label class="filter"><span class="sr">Filter</span><input id="nq" type="search" placeholder="Filter by hostname or ID" autocomplete="off"></label></div>
+    <div id="nlist"></div>`;
+  let r;
+  try { r = await idx(c, '/v1/nodes'); } catch (e) { $('#nsum').innerHTML = card(`<div class="pad err">The node registry did not answer (${esc(e.message || e)}).</div>`); return; }
+  if (!ctx.current()) return;
+  const N = r.nodes;
+  $('#nsum').innerHTML = [
+    ['Governors', fmt(r.governors), 'seated in consensus now'],
+    ['Candidates', fmt(r.candidates), `paid set up to ${fmt(r.paid_candidate_limit)}`],
+    ['Put forward', fmt(r.authorized_total), 'authorized governors, seated or not'],
+    ['Pay rule', r.pay_only_authorized ? 'On' : 'Not yet', r.pay_only_authorized ? 'only authorized candidates are paid' : 'from early 2027 only authorized candidates are paid'],
+  ].map(([l, v, n]) => `<div class="card stat"><span class="lbl">${l}</span><span class="val">${v}</span><span class="note">${n}</span></div>`).join('');
+  let tab = 'governor';
+  const row = (n) => {
+    const tag = OURS[n.host];
+    return `<tr class="${tag ? 'mine' : ''}" data-a="${n.address}"><td class="m muted">#${n.id ?? '—'}</td>
+      <td><a class="nhost" href="#/${c.id}/node/${n.address}">${tag ? avatar(tag, '', 'sm') : `<span class="nav-dot ${n.redbelly ? 'rb' : ''}"></span>`}<span><b>${esc(n.host || sh(n.address))}</b>${tag ? ` <span class="you">${esc(tag)}</span>` : ''}<small class="m muted">${sh(n.address)}</small></span></a></td>
+      <td>${chip(n)}</td><td>${n.authorized ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'}</td>
+      <td class="r muted">${day(n.registered)}</td><td class="r muted">${n.role === 'governor' ? (n.last_governor ? `<span class="ok">since ${day(n.last_governor)}</span> <small>(${span(n.last_governor)})</small>` : '<span class="ok">now</span>') : n.last_governor ? day(n.last_governor) : 'never'}</td></tr>`;
+  };
+  const draw = () => {
+    const q = $('#nq').value.trim().toLowerCase();
+    const L = N.filter((n) => (tab === 'auth' ? n.authorized : n.role === tab) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
+      .sort((a, b) => (OURS[b.host] ? 1 : 0) - (OURS[a.host] ? 1 : 0) || (a.id ?? 1e9) - (b.id ?? 1e9));
+    $('#nlist').innerHTML = card(L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
+      : '<div class="pad muted">No node matches.</div>');
+  };
+  ctx.main.querySelectorAll('[data-nt]').forEach((b) => b.onclick = () => { tab = b.dataset.nt; ctx.main.querySelectorAll('[data-nt]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(); });
+  $('#nq').oninput = draw;
+  $('#nf').onsubmit = (e) => {
+    e.preventDefault();
+    const v = $('#ni').value.trim().toLowerCase();
+    const hit = /^0x[0-9a-f]{40}$/.test(v) ? v : N.find((n) => (n.host || '').toLowerCase() === v || (n.host || '').toLowerCase().includes(v))?.address;
+    if (hit) location.hash = `#/${c.id}/node/${hit}`; else $('#ni').setCustomValidity('No registered node with that address or hostname'), $('#ni').reportValidity(), setTimeout(() => $('#ni').setCustomValidity(''), 2000);
+  };
+  draw();
+}
+
+export async function rbNode(ctx, a) {
+  const c = ctx.chain;
+  a = String(a).toLowerCase();
+  ctx.main.innerHTML = card('<div class="pad muted">Reading the node from the registry, staking and withdraw contracts…</div>');
+  let n;
+  try { n = await idx(c, '/v1/node/' + a); }
+  catch { ctx.main.innerHTML = card(`<div class="pad soon"><b>Not a registered node address</b><span class="muted m wrap">${esc(a)}</span><a class="btn" href="#/${c.id}/nodes">All nodes</a></div>`); return; }
+  if (!ctx.current()) return;
+  const tag = OURS[n.host], now = Date.now() / 1000;
+  const bonus = BigInt(n.redbelly_bonus || '0'), stake = BigInt(n.stake || '0'), principal = BigInt(n.operator_principal || '0');
+  const funded = bonus > 0n, rewards = funded && stake > bonus + principal ? stake - bonus - principal : null;
+  const since = n.sponsored_since, cliff = since + 365 * 86400, full = since + 1825 * 86400;
+  const vested = funded ? Math.max(0, Math.min(100, ((now - cliff) / (full - cliff)) * 100)) : 0;
+  const ready = [
+    ['Allowed to transact', n.allowed],
+    ['Node identity key set', n.identity_set],
+    ['BLS key set', n.bls_set],
+    ['Put forward as a governor', n.authorized],
+  ];
+  const allReady = ready.every(([, ok]) => ok);
+  const unlockIn = n.pending_unlock > now ? Math.ceil((n.pending_unlock - now) / 86400) : 0;
+  ctx.main.innerHTML = `<section class="nhero"><div class="row">${tag ? avatar(tag, '', 'xl') : '<span class="nbadge">#' + n.id + '</span>'}<div>
+      <span class="eyebrow">Node #${n.id}${tag ? ' · ' + esc(tag) : ''}</span><h1>${esc(n.host)}</h1>
+      <p class="sub m wrap">${esc(n.address)}</p><div class="row">${chip(n)}${n.authorized ? '<span class="nchip ok">Put forward</span>' : ''}${n.exit ? '<span class="nchip bad">Exiting</span>' : ''}</div></div></div>
+      <a class="btn" href="${DAPP}" target="_blank" rel="noopener">Open Node Operator dApp ↗</a></section>
+    <div class="grid2">
+      ${card(`<div class="sect"><h2>Stake & rewards</h2></div><div class="pad">
+        <div class="nbig"><b>${rb(n.stake)}</b><span>RBNT staked</span></div>
+        ${rewards != null ? `<div class="nrew"><span>Rewards and own deposits on top of Redbelly's stake</span><b class="ok">+${rb(rewards.toString())} RBNT</b></div>` : ''}
+        <div class="kvs">
+          <div class="kv"><span>Withdrawable now</span><b>${rb(n.withdrawable)} RBNT</b></div>
+          <div class="kv"><span>Queued withdrawal</span><b>${BigInt(n.pending_withdrawal || '0') > 0n ? `${rb(n.pending_withdrawal)} RBNT · ${unlockIn ? `claimable in ${unlockIn} d` : '<span class="ok">claimable now</span>'}` : 'None'}</b></div>
+          <div class="kv"><span>Counted for rewards</span><b>${rb(n.min_stake, 0)} – ${rb(n.max_stake, 0)} RBNT</b></div>
+          <div class="kv"><span>Withdraws to</span><b class="m">${n.withdraw_address === '0x13358157f9405af7e0667f161b65485262796c1a' ? 'Redbelly withdraw contract' : sh(n.withdraw_address)}</b></div>
+        </div>
+        <p class="small muted">Since 15 Dec 2026 rewards are added to the stake about every 5 minutes. Withdraw in the dApp; it can be claimed after the cool-off (7 days).</p></div>`)}
+      ${funded ? card(`<div class="sect"><h2>Redbelly-funded stake</h2></div><div class="pad">
+        <div class="kvs">
+          <div class="kv"><span>Redbelly's stake</span><b>${rb(n.redbelly_bonus, 0)} RBNT</b></div>
+          <div class="kv"><span>Sponsored since</span><b>${day(since)}</b></div>
+          <div class="kv"><span>Cliff (vesting starts)</span><b>${now >= cliff ? '<span class="ok">Reached</span> · ' : ''}${day(cliff)}</b></div>
+          <div class="kv"><span>Fully vested</span><b>${day(full)}</b></div>
+        </div>
+        <div class="vest"><div class="row sb small"><span>Vested by time</span><b>${vested.toFixed(1)}%</b></div>${bar(vested, '#2dd4bf')}</div>
+        <div class="exitsplit"><div><small>To this node on exit</small><b class="ok">${rb(n.exit_to_node, 0)}</b></div><div><small>To treasury on exit</small><b>${rb(n.exit_to_treasury, 0)}</b></div></div>
+        <p class="small muted">Nothing vests in the first year, then daily over four years. Days in jail do not count and move both dates later; the exit amounts above come straight from the withdraw contract.</p></div>`)
+      : card(`<div class="sect"><h2>Funding</h2></div><div class="pad muted">This node is self-funded: everything above the minimum stake can be withdrawn.</div>`)}
+    </div>
+    <div class="grid2">
+      ${card(`<div class="sect row sb"><h2>Ready for early 2027</h2>${allReady ? '<span class="nchip ok">All set</span>' : '<span class="nchip warn">Action needed</span>'}</div><div class="pad">
+        <ul class="ready">${ready.map(([l, ok]) => `<li class="${ok ? 'ok' : 'no'}"><i>${ok ? '✓' : '!'}</i>${l}</li>`).join('')}</ul>
+        <p class="small muted">From early 2027 only candidates that are put forward as governors are paid${n.pay_only_authorized ? ' (this rule is on now)' : ''}. Set the keys and put the node forward on the dApp's Governance page.</p></div>`)}
+      ${card(`<div class="sect"><h2>Standing</h2></div><div class="pad"><div class="kvs">
+        <div class="kv"><span>Role</span><b>${n.role === 'governor' ? 'Governor (in consensus)' : n.role === 'candidate' ? 'Candidate' : esc(n.role)}</b></div>
+        <div class="kv"><span>Faulty downgrades</span><b class="${n.faulty_downgrades ? 'warnt' : ''}">${n.faulty_downgrades} of 5 before jail</b></div>
+        <div class="kv"><span>Jailings</span><b class="${n.jailings ? 'bad' : ''}">${n.jailings} of 5 before tombstone</b></div>
+        ${n.role === 'governor' ? `<div class="kv"><span>Governor since</span><b class="ok">${n.last_governor ? `${day(n.last_governor)} · ${span(n.last_governor)}` : 'now'}</b></div>` : `<div class="kv"><span>Last a governor</span><b>${n.last_governor ? `${day(n.last_governor)} (${span(n.last_governor)} ago)` : 'Never'}</b></div>`}
+        <div class="kv"><span>Seat rotation</span><b>random draw each reconfiguration round</b></div>
+        <div class="kv"><span>Registered</span><b>${day(n.registered)}</b></div>
+        <div class="kv"><span>Voting address</span><b class="m">${sh(n.signer)}</b></div>
+      </div></div>`)}
+    </div>`;
+}
