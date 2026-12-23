@@ -257,6 +257,60 @@ class Indexer:
 
 
 # ---------------------------------------------------------------- API
+# ---- Redbelly extras: wallet permission, on-chain price, node metrics (all read-only) ----
+REGISTRY = "0xdafea492d9c6733ae3d56b7ed1adb60692c98bc5"  # bootstrap registry (on-chain, chain 151)
+METRICS_KEEP = ("governor_count", "super_block_index", "network_block", "network_block_time", "executed_txs_successful",
+                "executed_txs_failure", "executed_txs_total", "permissions_allowed", "last_block_commit_timestamp")
+
+
+def registry_addr(S, name):
+    data = "0x04433bbc" + "%064x" % 32 + "%064x" % len(name) + name.encode().hex().ljust(64, "0")
+    def get():
+        r = S.node.call("eth_call", [{"to": REGISTRY, "data": data}, "latest"])
+        a = "0x" + r[-40:] if r and len(r) >= 66 else None
+        return a if a and int(a, 16) else None
+    return S.cached(("reg", name), 3600, get)
+
+
+def read_metrics(S):
+    url = getattr(S, "metrics_url", None)
+    if not url:
+        return None
+    def get():
+        with urllib.request.urlopen(url, timeout=2) as f:
+            out = {}
+            for line in f.read(2_000_000).decode("utf-8", "replace").splitlines():
+                if line.startswith("#") or "{" in line:
+                    continue
+                k, _, v = line.partition(" ")
+                if k in METRICS_KEEP:
+                    try:
+                        out[k] = float(v)
+                    except ValueError:
+                        pass
+            return out
+    return S.cached(("metrics",), 15, get)
+
+
+def day_bounds(db, t0, t1):
+    """first and last indexed block with t0 <= ts < t1 (blocks.ts grows with n)"""
+    lo_hi = db.execute("SELECT MIN(n), MAX(n) FROM blocks").fetchone()
+    if not lo_hi or lo_hi[0] is None:
+        return None
+    def first_at(t):
+        lo, hi = lo_hi
+        while lo < hi:
+            mid = (lo + hi) // 2
+            r = db.execute("SELECT ts FROM blocks WHERE n>=? ORDER BY n LIMIT 1", (mid,)).fetchone()
+            if r and r[0] < t:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+    a, b = first_at(t0), first_at(t1) - 1
+    return (a, b) if b >= a else None
+
+
 class Api(BaseHTTPRequestHandler):
     server_version = "evm-api"
     sys_version = ""
@@ -412,6 +466,53 @@ def route(S, db, p, q):
     if p == ["daily"]:
         r = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT ?", (lim(q, 30, 365),))
         return 200, {"days": rows(r)[::-1]}, 300
+    if p[:1] == ["allowed"] and len(p) == 2 and is_addr(p[1]):
+        a = p[1].lower()
+        perm = registry_addr(S, "permission")
+        if not perm:
+            return 503, {"error": "permission contract not available"}, 10
+        r = S.cached(("allowed", a), 60, lambda: S.node.call("eth_call", [{"to": perm, "data": "0xbabcc539" + a[2:].rjust(64, "0")}, "latest"]))
+        if r is None:
+            return 503, {"error": "node busy"}, 5
+        return 200, {"address": a, "allowed": bool(int(r, 16)) if r and r != "0x" else False, "contract": perm}, 60
+    if p == ["network"]:
+        out = {"metrics": read_metrics(S)}
+        feed = registry_addr(S, "pricefeed")
+        if feed:
+            pr = S.cached(("price",), 60, lambda: S.node.batch([("eth_call", [{"to": feed, "data": "0x8e15f473"}, "latest"]),
+                                                               ("eth_call", [{"to": feed, "data": "0x313ce567"}, "latest"]),
+                                                               ("eth_gasPrice", [])]))
+            if pr and pr[0] and len(pr[0]) >= 130:
+                dec = int(pr[1], 16) if pr[1] and pr[1] != "0x" else 6
+                out["price_usd"] = int(pr[0][2:66], 16) / 10 ** dec
+                out["price_ts"] = int(pr[0][66:130], 16)
+                out["gas_price"] = str(int(pr[2], 16)) if pr[2] else None
+                if pr[2]:
+                    out["transfer_usd"] = int(pr[2], 16) * 21000 / 1e18 * out["price_usd"]
+            out["pricefeed"] = feed
+        return 200, out, 15
+    if p == ["activity"]:
+        days = max(1, min(int(q.get("days", 30)), 90))
+        def build():
+            today = int(time.time()) // 86400 * 86400
+            res = []
+            for d in range(days - 1, -1, -1):
+                t0 = today - d * 86400
+                b = day_bounds(db, t0, t0 + 86400)
+                row = {"day": time.strftime("%Y-%m-%d", time.gmtime(t0)), "txs": 0, "active": 0, "contracts": 0, "failed": 0}
+                if b:
+                    r = db.execute("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
+                    row.update(txs=r[0], active=r[1], contracts=r[2], failed=r[3] or 0)
+                res.append(row)
+            return res
+        hit = S.cache.get(("activity", days))
+        if hit and time.time() - hit[0] < 1800:
+            res = hit[1]
+        else:
+            res = build()
+            with S.lock:
+                S.cache[("activity", days)] = (time.time(), res)
+        return 200, {"days": res}, 600
     return 404, {"error": "unknown path"}, 60
 
 
@@ -443,6 +544,8 @@ class Server(ThreadingHTTPServer):
             val = fn()
         except Exception:
             return None
+        if val is None:
+            return None
         with self.lock:
             if len(self.cache) > 5000:
                 self.cache.clear()
@@ -463,6 +566,7 @@ def main():
     ap.add_argument("--floor", type=int, default=1, help="lowest block to fill history down to")
     ap.add_argument("--listen", default="127.0.0.1:8790")
     ap.add_argument("--rps", type=float, default=8, help="API requests per second per client IP")
+    ap.add_argument("--metrics", default=os.environ.get("METRICS", ""), help="node metrics URL to read a few public numbers from (e.g. http://127.0.0.1:8080/metrics)")
     a = ap.parse_args()
     os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
     if a.cmd == "index":
@@ -473,6 +577,7 @@ def main():
         sqlite3.connect(a.db, timeout=30).executescript(SCHEMA)
         host, port = a.listen.rsplit(":", 1)
         srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
+        srv.metrics_url = a.metrics or None
         print(f"API on http://{a.listen}", flush=True)
         srv.serve_forever()
 

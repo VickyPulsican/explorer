@@ -60,7 +60,7 @@ export const CHAINS = [
   },
   {
     id: 'redbelly', kind: 'evm', logo: 'assets/logos/redbelly.png', name: 'Redbelly', short: 'RB', chainId: '151', network: 'mainnet',
-    links: { web: 'https://redbelly.network', x: 'https://x.com/RedbellyNetwork', telegram: 'https://t.me/redbellychat', discord: 'https://discord.com/invite/sxwBgwmdq6' },
+    links: { web: 'https://redbelly.network', x: 'https://x.com/RedbellyNetwork', telegram: 'https://t.me/redbellychat', discord: 'https://discord.com/invite/sxwBgwmdq6' }, coingecko: 'redbelly-network',
     color: '#e5383b', symbol: 'RBNT', decimals: 18,
     guide: 'https://vickypulsican.com/#networks',
     about: 'Redbelly is an EVM-compatible Layer 1 for compliant asset tokenisation, run by governor and candidate nodes with DBFT consensus. Data here comes from our own archive node through our indexer.',
@@ -71,7 +71,7 @@ export const CHAINS = [
   },
   {
     id: 'humanode', kind: 'substrate', logo: 'assets/logos/humanode.png', name: 'Humanode', short: 'HM', chainId: 'humanode', network: 'mainnet',
-    links: { web: 'https://humanode.io', x: 'https://x.com/humanode_io', telegram: 'https://t.me/humanode', discord: 'https://link.humanode.io/chat' },
+    links: { web: 'https://humanode.io', x: 'https://x.com/humanode_io', telegram: 'https://t.me/humanode', discord: 'https://link.humanode.io/chat' }, coingecko: 'humanode',
     color: '#6366f1', symbol: 'HMND', decimals: 18,
     guide: 'https://vickypulsican.com/#networks',
     about: 'Humanode is a Substrate chain where each validator is one verified human: nodes pass a private biometric scan (bioauth) to join the validator set. It also runs an EVM.',

@@ -3,7 +3,7 @@
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, avatar } from './util.js';
 import { units } from './evm.js';
-import { linksRow } from './overview-extra.js';
+import { linksRow, marketCard } from './overview-extra.js';
 
 const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
   v: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM9 12l2 2 4-4', e: 'M4 4h16v16H4zM4 10h16M10 4v16' };
@@ -51,6 +51,7 @@ export async function subOverview(ctx, badge) {
   ctx.main.innerHTML = `
     <section class="hero"><div class="hero-l">${badge}<div class="hero-t"><div class="socs">${linksRow(c)}</div><span class="eyebrow">${c.network === 'mainnet' ? 'Mainnet' : 'Testnet'} · Substrate</span><h1>${esc(c.name)}</h1><p class="sub">${esc(c.about || '')}</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">finalized block</span></div></section>
+    ${c.coingecko ? '<div id="market"><div class="card pad muted">Loading market price…</div></div>' : ''}
     <div class="grid4" id="stats">${['Finalized block', 'Session / epoch', 'Validators', 'Total supply'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
     <div class="grid2">
       ${card(`<div class="sect row sb"><h2>Latest blocks</h2><a class="small" href="#/${c.id}/blocks">All blocks →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:22%">Block</th><th scope="col" style="width:40%">Author</th><th scope="col" style="width:14%" class="r">Signed</th><th scope="col" style="width:24%" class="r">Age</th></tr></thead><tbody id="sb"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
@@ -59,6 +60,7 @@ export async function subOverview(ctx, badge) {
     ${card(`<div class="sect row sb"><h2>Validator risk monitor</h2><a class="small" href="#/${c.id}/validators">All validators →</a></div><div id="sv"><div class="pad muted">Loading…</div></div>`)}
     <div id="humans"></div>
     <div id="since"></div>`;
+  if (c.coingecko) marketCard(c, $('#market'));
   idx(c, '/v1/daily?limit=120').then((j) => {
     const d = (j.days || []).filter((x) => x.humans); if (d.length < 2 || !ctx.current()) return;
     const max = Math.max(...d.map((x) => x.humans)), min = Math.min(...d.map((x) => x.humans)), lo = Math.max(0, min - (max - min) * 0.3 - 1);

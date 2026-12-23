@@ -2,7 +2,7 @@
 // which reads a private node; the browser never talks to the node itself.
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, icon } from './util.js';
-import { linksRow } from './overview-extra.js';
+import { linksRow, marketCard } from './overview-extra.js';
 
 const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
   x: 'M7 7h13l-3-3M17 17H4l3 3', d: 'M4 19V5M4 19h16M8 15l3-4 3 2 5-6' };
@@ -53,20 +53,18 @@ export async function evmOverview(ctx, badge) {
         <p class="sub">${esc(c.about || '')}</p></div></div>
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span></div>
     </section>
+    ${c.coingecko ? '<div id="market"><div class="card pad muted">Loading market price…</div></div>' : ''}
     <div class="grid4" id="stats">${['Block height', 'Avg block time', 'Transactions', 'Indexed history'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
     <div id="hist"></div>
+    <div id="rbnet"></div>
     <div class="grid2">
       ${card(`<div class="sect row sb"><h2>Latest blocks</h2><a class="small" href="#/${c.id}/blocks">All blocks →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Height</th><th scope="col" style="width:20%" class="r">Txs</th><th scope="col" style="width:25%" class="r">Gas used</th><th scope="col" style="width:25%" class="r">Age</th></tr></thead><tbody id="eb"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
       ${card(`<div class="sect row sb"><h2>Latest transactions</h2><a class="small" href="#/${c.id}/txs">All transactions →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Hash</th><th scope="col" style="width:40%">From → To</th><th scope="col" style="width:30%" class="r">Value</th></tr></thead><tbody id="et"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody></table></div>`)}
     </div>
     <div id="daily"></div>`;
-  idx(c, '/v1/daily?limit=30').then((j) => {
-    const d = j.days || []; if (!d.length || !ctx.current()) return;
-    const max = Math.max(1, ...d.map((x) => x.txs));
-    $('#daily').innerHTML = card(`<div class="sect row sb"><h2>Transactions per day</h2><span class="muted small">last ${d.length} days, UTC</span></div>
-      <div class="pad"><div class="dbars">${d.map((x) => `<span title="${x.day}: ${fmt(x.txs)} tx in ${fmt(x.blocks)} blocks" style="height:${Math.max(2, (x.txs / max) * 100)}%"></span>`).join('')}</div>
-      <div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
-  }).catch(() => {});
+  if (c.coingecko) marketCard(c, $('#market'));
+  rbPanel(ctx);
+  activity(ctx);
   async function tick(first) {
     try {
       const [s, b, t] = await Promise.all([status(c), idx(c, '/v1/blocks?limit=8'), idx(c, '/v1/txs?limit=8')]);
@@ -187,7 +185,7 @@ export async function evmAddress(ctx, a) {
   if (!ctx.current()) return;
   document.title = `${sh(a)} · ${c.name} · Vicky_Pulsican Explorer`;
   const tok = j.token;
-  ctx.main.innerHTML = `<div class="head"><div><h1>${j.contract ? (tok ? esc(tok.name || 'Token') : 'Contract') : 'Address'}</h1><p class="sub m wrap">${esc(a)} <button type="button" class="btn sm" id="cp">Copy</button></p></div></div>
+  ctx.main.innerHTML = `<div class="head"><div><h1>${j.contract ? (tok ? esc(tok.name || 'Token') : 'Contract') : 'Address'}</h1><p class="sub m wrap">${esc(a)} <button type="button" class="btn sm" id="cp">Copy</button> <span id="perm"></span></p></div></div>
     <div class="grid4">
       ${stat('Balance', j.balance == null ? '—' : units(j.balance, 18, 4), j.balance == null ? 'node busy, try again' : esc(c.symbol))}
       ${stat('Transactions', fmt(j.tx_count), j.first_block ? `first seen in block ${fmt(j.first_block)}` : 'none indexed')}
@@ -199,6 +197,7 @@ export async function evmAddress(ctx, a) {
     <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-tab="txs">Transactions</button><button type="button" role="tab" aria-selected="false" data-tab="xf">Token transfers</button><button type="button" role="tab" aria-selected="false" data-tab="tk">Tokens</button></div></div>
     <div id="tab"></div>`;
   $('#cp').onclick = (e) => { navigator.clipboard?.writeText(a); e.target.textContent = 'Copied'; };
+  if (!j.contract) idx(c, '/v1/allowed/' + a).then((r) => { if (ctx.current() && $('#perm')) $('#perm').innerHTML = allowedBadge(r); }).catch(() => {});
   let tokens = null;
   const loadTokens = () => tokens || (tokens = idx(c, `/v1/address/${a}/tokens`).then((x) => x.tokens).catch(() => []));
   if (!tok) loadTokens().then((t) => { const el = $('#tokn'); if (el) el.textContent = fmt(t.length); });
@@ -258,3 +257,60 @@ export async function evmToken(ctx, a) {
 }
 
 export const evmBlockTime = (c) => status(c).then((s) => s.block_time);
+
+/* ---------- Redbelly: network panel, wallet checker, activity charts ---------- */
+const usd = (v) => v == null ? '—' : v >= 1 ? '$' + v.toFixed(2) : v >= 0.01 ? '$' + v.toFixed(4) : '$' + v.toPrecision(3);
+export const allowedBadge = (r) => r == null ? '' : r.allowed
+  ? '<span class="rbok"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Allowed to transact</span>'
+  : '<span class="rbno"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>Not permitted yet</span>';
+
+async function rbPanel(ctx) {
+  const c = ctx.chain;
+  let n; try { n = await idx(c, '/v1/network'); } catch { return; }
+  if (!ctx.current() || !n || (!n.metrics && n.price_usd == null)) return;
+  const m = n.metrics || {};
+  const tiles = [
+    ['Governors', m.governor_count != null ? fmt(m.governor_count) : '—', 'nodes running consensus', 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z'],
+    ['Superblock', m.super_block_index != null ? '#' + fmt(m.super_block_index) : '—', 'DBFT round, final on commit', 'M21 16V8l-9-5-9 5v8l9 5 9-5z'],
+    ['RBNT price', usd(n.price_usd), n.price_ts ? 'on-chain feed · ' + ago(ts(n.price_ts)) : 'on-chain feed', 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'],
+    ['Transfer cost', usd(n.transfer_usd), 'a plain 21,000-gas send', 'M7 7h13l-3-3M17 17H4l3 3'],
+  ];
+  $('#rbnet').innerHTML = `<section class="rbx">
+    <div class="rbchk"><span class="eyebrow">Wallet checker</span><h2>Can this wallet transact?</h2>
+      <p class="sub small">Every ${esc(c.name)} wallet needs on-chain permission before it can send. Paste an address to check it live.</p>
+      <form id="rbf" class="rbform" autocomplete="off"><input id="rbi" class="m" placeholder="0x…" spellcheck="false" aria-label="Wallet address"><button class="btn primary" type="submit">Check</button></form>
+      <div id="rbr" class="rbres" aria-live="polite"></div></div>
+    <div class="rbtiles">${tiles.map(([l, v, nt, ic]) => `<div class="rbt"><span class="ic">${icon(ic, 16)}</span><span class="lbl">${l}</span><b>${v}</b><small>${nt}</small></div>`).join('')}</div></section>`;
+  $('#rbf').onsubmit = async (e) => {
+    e.preventDefault();
+    const a = $('#rbi').value.trim().toLowerCase(), out = $('#rbr');
+    if (!/^0x[0-9a-f]{40}$/.test(a)) { out.innerHTML = '<span class="rbno">That is not a 0x address</span>'; return; }
+    out.innerHTML = '<span class="muted small">Checking…</span>';
+    try {
+      const r = await idx(c, '/v1/allowed/' + a);
+      out.innerHTML = `${allowedBadge(r)} <a class="small" href="#/${c.id}/address/${a}">Open address →</a>${r.allowed ? '' : `<p class="small muted">Get access at <a href="https://access.redbelly.network" target="_blank" rel="noopener">access.redbelly.network</a>, then check again.</p>`}`;
+    } catch { out.innerHTML = '<span class="muted small">Could not check right now. Try again in a moment.</span>'; }
+  };
+}
+
+async function activity(ctx) {
+  const c = ctx.chain;
+  let d;
+  try { d = (await idx(c, '/v1/activity?days=30')).days; }
+  catch { try { d = (await idx(c, '/v1/daily?limit=30')).days.map((x) => ({ ...x, active: null, contracts: null, failed: null })); } catch { return; } }
+  if (!d || !d.length || !ctx.current()) return;
+  const sum = (k) => d.reduce((t, x) => t + (x[k] || 0), 0);
+  const okRate = sum('txs') ? ((sum('txs') - sum('failed')) / sum('txs')) * 100 : null;
+  const S = [['txs', 'Transactions', '#2dd4bf'], ['active', 'Active wallets', '#60a5fa'], ['contracts', 'New contracts', '#fbbf24']].filter(([k]) => d.some((x) => x[k] != null));
+  $('#daily').innerHTML = card(`<div class="sect row sb"><div><h2>Network activity</h2><span class="muted small">last ${d.length} days, UTC${okRate != null ? ` · <b class="ok">${okRate.toFixed(1)}%</b> of transactions succeeded` : ''}</span></div>
+    <div class="tabs" role="tablist">${S.map(([k, l], i) => `<button type="button" role="tab" aria-selected="${!i}" data-ak="${k}">${l}</button>`).join('')}</div></div>
+    <div class="pad"><div class="achips">${S.map(([k, l, col]) => `<span style="--c:${col}"><b>${fmt(sum(k))}</b>${l.toLowerCase()} in ${d.length} days</span>`).join('')}</div>
+    <div class="dbars abars" id="abars"></div><div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
+  const draw = (k) => {
+    const col = S.find((x) => x[0] === k)[2], max = Math.max(1, ...d.map((x) => x[k] || 0));
+    $('#abars').style.setProperty('--c', col);
+    $('#abars').innerHTML = d.map((x) => `<span title="${x.day}: ${fmt(x[k] || 0)}" style="height:${Math.max(2, ((x[k] || 0) / max) * 100)}%"><i>${x[k] ? fmt(x[k]) : ''}</i></span>`).join('');
+  };
+  ctx.main.querySelectorAll('[data-ak]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-ak]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(b.dataset.ak); });
+  draw(S[0][0]);
+}
