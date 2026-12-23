@@ -1,5 +1,6 @@
 // Substrate chains (first: Humanode). Data from our own indexer API (indexer/substrate_indexer.py),
 // which reads a private node. The node is pruned, so history starts where the indexer started.
+import { watchBtn, qrBtn, csvBtn, alertBtn } from './tools.js';
 import { dailyChart } from './achart.js';
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, avatar } from './util.js';
@@ -89,13 +90,51 @@ export async function subOverview(ctx, badge) {
   ctx.every(8000, () => tick(false));
 }
 
+
+/* ---------- bioauth checker + calendar reminder ---------- */
+const icsDate = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+function bioIcs(c, name, a, exp) {
+  const body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Vicky_Pulsican Explorer//bioauth//EN', 'BEGIN:VEVENT', `UID:bioauth-${a}-${exp}@explorer.vickypulsican.com`,
+    `DTSTAMP:${icsDate(Date.now())}`, `DTSTART:${icsDate(exp - 3600000)}`, `DTEND:${icsDate(exp)}`, `SUMMARY:${c.name} bioauth expires: ${name}`,
+    `DESCRIPTION:Scan your face again in the ${c.name} app before this time or the validator leaves the set.\\nhttps://explorer.vickypulsican.com/#/${c.id}/account/${a}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Bioauth expires in 1 day', 'TRIGGER:-P1D', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Bioauth expires in 2 hours', 'TRIGGER:-PT1H', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  return 'data:text/calendar;charset=utf-8,' + encodeURIComponent(body);
+}
+const gcal = (c, name, exp) => `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(`${c.name} bioauth expires: ${name}`)}&dates=${icsDate(exp - 3600000)}/${icsDate(exp)}&details=${encodeURIComponent(`Scan again in the ${c.name} app before this time.`)}`;
+export const bioRemind = (c, name, a, exp) => !exp ? '' : `<a class="btn sm" download="bioauth-${esc(String(name).replace(/[^\w.-]+/g, '_'))}.ics" href="${bioIcs(c, name, a, exp)}">📅 Add reminder</a><a class="btn sm" href="${gcal(c, name, exp)}" target="_blank" rel="noopener">Google Calendar ↗</a>`;
+
+function bioCard(c, vs) {
+  return card(`<div class="sect row sb"><div><h2>Bioauth checker</h2><span class="muted small">how long until a validator has to scan again</span></div></div>
+    <div class="pad"><form class="bform" id="bf"><input id="bi" type="search" autocomplete="off" spellcheck="false" placeholder="Validator address or name" aria-label="Validator address or name"><button class="btn pri" type="submit">Check</button></form><div id="br" class="bres" aria-live="polite"></div></div>`, 'biocard');
+}
+function bioWire(c, vs) {
+  const f = $('#bf'); if (!f) return;
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const q = $('#bi').value.trim(), lq = q.toLowerCase(), out = $('#br');
+    if (!q) return;
+    const hits = vs.filter((v) => v.address === q || (nameOf(c, v.address) || '').toLowerCase().includes(lq) || v.address.toLowerCase().startsWith(lq));
+    if (!hits.length) { out.innerHTML = `<div class="bnone"><b>Not in the current validator set.</b> <span class="muted">If this is your validator, its bioauth has probably expired or it is not bonded yet. Scan again in the ${esc(c.name)} app, then check here once the next session starts.</span></div>`; return; }
+    out.innerHTML = hits.slice(0, 5).map((v) => {
+      const exp = v.bioauth_expires, nm = nameOf(c, v.address) || sh(v.address), msLeft = exp ? exp - Date.now() : null;
+      const lvl = msLeft == null ? 'ok' : msLeft < 86400000 ? 'bad' : msLeft < 3 * 86400000 ? 'warn' : 'ok';
+      const p = msLeft == null ? 100 : Math.max(2, Math.min(100, (msLeft / (7 * 86400000)) * 100));
+      return `<div class="bio ${lvl}"><div class="row sb"><span>${named(c, v.address)}</span><b>${exp ? left(exp) : 'fixed set'}</b></div>
+        <div class="bbar"><span style="width:${p}%"></span></div>
+        <div class="row sb small"><span class="muted">${exp ? `expires ${when(exp / 1000).replace('<br>', ' · ')}` : 'part of the fixed set, no bioauth needed'}</span><span class="row hbtns">${bioRemind(c, nm, v.address, exp)}</span></div></div>`;
+    }).join('');
+  };
+}
+
 export async function subValidators(ctx) {
   const c = ctx.chain;
   await loadNames(c);
   ctx.main.innerHTML = `<div class="head"><div><h1>Validators</h1><p class="sub">The current ${esc(c.name)} validator set, its bioauth time left and blocks made in the last hour.</p></div></div><div id="vl">${card('<div class="pad muted">Loading…</div>')}</div>`;
   try {
     const [v, s] = await Promise.all([idx(c, '/v1/validators'), status(c)]);
-    $('#vl').innerHTML = card(valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`;
+    $('#vl').innerHTML = bioCard(c) + card(`<div class="pad row sb small muted"><span>${fmt(v.validators.length)} validators</span>${csvBtn(c.id + '-validators')}</div>` + valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`;
+    bioWire(c, v.validators);
   } catch (e) { $('#vl').innerHTML = errBox(e); }
 }
 
@@ -184,7 +223,7 @@ export async function subAccount(ctx, a) {
   if (!ctx.current()) return;
   const v = j.validator, exp = v && left(v.bioauth_expires);
   const nm = nameOf(c, a);
-  ctx.main.innerHTML = `<div class="head"><div><h1>${nm ? esc(nm) : v ? 'Validator' : 'Account'}</h1><p class="sub m wrap">${esc(a)}</p>${nm && nameSrc(c, a) ? `<p class="small muted">${esc(nameSrc(c, a)[0].toUpperCase() + nameSrc(c, a).slice(1))}.</p>` : ''}</div>
+  ctx.main.innerHTML = `<div class="head"><div><h1>${nm ? esc(nm) : v ? 'Validator' : 'Account'}</h1><p class="sub m wrap">${esc(a)}</p><div class="row hbtns">${copyBtn(a)}${qrBtn(a)}${watchBtn(c.id, 'account/' + a, nm || sh(a), v ? 'Validator' : 'Account')}${v ? bioRemind(c, nm || sh(a), a, v.bioauth_expires) + alertBtn('hm', a) : ''}</div>${nm && nameSrc(c, a) ? `<p class="small muted">${esc(nameSrc(c, a)[0].toUpperCase() + nameSrc(c, a).slice(1))}.</p>` : ''}</div>
     ${v && c.id === 'humanode' ? `<a class="btn" href="https://validator.crxanode.com/validator/${encodeURIComponent(a)}" target="_blank" rel="noopener">Cycle & reward history ↗</a>` : ''}</div>
     <div class="grid4">${stat('Free balance', j.free ? units(j.free, c.decimals, 4) : '—', esc(c.symbol))}${stat('Reserved / frozen', j.reserved ? `${units(j.reserved, c.decimals, 2)} / ${units(j.frozen || '0', c.decimals, 2)}` : '—', esc(c.symbol))}
       ${stat('Role', v ? 'Validator' : 'Account', v ? (exp ? `bioauth ${exp} left` : 'fixed set') : `nonce ${fmt(j.nonce || 0)}`)}${stat('Blocks authored', fmt(j.blocks_authored), j.last_block ? `last ${fmt(j.last_block)}` : 'since indexing started')}</div>
@@ -245,7 +284,7 @@ export async function subEvm(ctx, h) {
   let j; try { j = await idx(c, '/v1/evm/' + h); } catch (e) { ctx.main.innerHTML = card(`<div class="pad err">Could not look this address up (${esc(e.message || e)}).</div>`); return; }
   if (!ctx.current()) return;
   if (j.native) { location.replace(`#/${c.id}/account/${j.native}`); return; }
-  ctx.main.innerHTML = `<div class="head"><div><h1>EVM address</h1><p class="sub m wrap">${esc(h)}</p></div></div>
+  ctx.main.innerHTML = `<div class="head"><div><h1>EVM address</h1><p class="sub m wrap">${esc(h)}</p><div class="row hbtns">${copyBtn(h)}${qrBtn(h)}</div></div></div>
     <div class="grid4">${stat('EVM balance', j.balance != null ? units(j.balance, c.decimals, 4) : '—', esc(c.symbol))}${stat('Linked native account', 'None', 'not claimed on chain')}</div>
     ${card(`<div class="pad small muted">This EVM address is not linked to a native ${esc(c.name)} account yet. Its balance lives on the EVM side only.</div>`)}`;
 }

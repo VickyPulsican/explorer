@@ -1,3 +1,4 @@
+import { watchBtn, qrBtn } from './tools.js';
 import { api } from './net.js';
 import { validators } from './data.js';
 import { $, esc, fmt, ago, short, card, stat, errBox, avatar, fillAvatars } from './util.js';
@@ -22,7 +23,7 @@ export async function viewAccount(ctx, addr) {
   const c = ctx.chain;
   if (!addr.startsWith(c.prefix + '1')) { ctx.main.innerHTML = card(`<div class="pad soon"><b>Not a ${esc(c.name)} address</b><span class="m muted wrap">${esc(addr)}</span></div>`); return; }
   document.title = `Account ${addr.slice(0, 12)}… · ${c.name} · Vicky_Pulsican Explorer`;
-  ctx.main.innerHTML = `<div class="head"><div><h1>Account</h1><p class="sub m wrap">${esc(addr)}</p></div><button type="button" class="btn" id="cp">Copy address</button></div>
+  ctx.main.innerHTML = `<div class="head"><div><h1>Account</h1><p class="sub m wrap">${esc(addr)}</p></div><div class="row hbtns"><button type="button" class="btn" id="cp">Copy address</button>${qrBtn(addr)}${watchBtn(c.id, 'account/' + addr, addr.slice(0, 14) + '…' + addr.slice(-4), 'Account')}</div></div>
     <div class="grid4" id="astats">${['Available', 'Delegated', 'Rewards', 'Unbonding'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
     <div class="grid2 ngrid" id="aport"></div>
     <div class="grid2"><div id="adel">${card('<div class="pad muted">Loading delegations…</div>')}</div><div id="abal">${card('<div class="pad muted">Loading balances…</div>')}</div></div>

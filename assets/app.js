@@ -1,3 +1,4 @@
+import { watchPanel } from './tools.js';
 import { CHAINS, chainById } from './chains.js';
 import { api, idx, probe, health, onHealth, pin, pinned, pinnedKind, pinKind, unpinAll } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
@@ -327,6 +328,13 @@ function viewSoon() {
     ${card(`<div class="pad soon">${icon(PAGES.find(([k]) => k === route.page)[2], 28)}<b>Coming in the next update</b><span class="muted">This page is being built. The overview and endpoint status already read live chain data.</span><a class="btn" href="#/${route.chain.id}/overview">Back to overview</a></div>`)}`;
 }
 
+// the watchlist panel goes under the hero of every overview, once the page has drawn itself
+function withWatch(ctx, p) {
+  const put = () => { if (!ctx.current() || $('#wpanel', ctx.main)) return; const h = ctx.main.querySelector('.hero'); const html = watchPanel(ctx.chain); if (h && html) h.insertAdjacentHTML('afterend', `<div id="wpanel">${html}</div>`); };
+  requestAnimationFrame(put);
+  return Promise.resolve(p).finally(put);
+}
+
 function go() {
   route = parse();
   renderShell();
@@ -343,7 +351,7 @@ function go() {
     if (r.sub === 'tx') return subExtrinsic(ctx, r.arg);
     if (r.sub === 'account' || r.sub === 'validator') return subAccount(ctx, r.arg);
     if (r.sub === 'evm') return subEvm(ctx, r.arg);
-    return ({ overview: () => subOverview(ctx, badge(r.chain, 'xl')), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), uptime: () => subUptime(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+    return ({ overview: () => withWatch(ctx, subOverview(ctx, badge(r.chain, 'xl'))), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), uptime: () => subUptime(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.chain.kind === 'evm') {
     if (r.sub === 'block') return evmBlock(ctx, r.arg);
@@ -351,14 +359,14 @@ function go() {
     if (r.sub === 'address') return evmAddress(ctx, r.arg);
     if (r.sub === 'token') return evmToken(ctx, r.arg);
     if (r.sub === 'node') return rbNode(ctx, r.arg);
-    return ({ overview: () => evmOverview(ctx, badge(r.chain, 'xl')), blocks: () => evmBlocks(ctx), txs: () => evmTxs(ctx), tokens: () => evmTokens(ctx), nodes: () => rbNodes(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+    return ({ overview: () => withWatch(ctx, evmOverview(ctx, badge(r.chain, 'xl'))), blocks: () => evmBlocks(ctx), txs: () => evmTxs(ctx), tokens: () => evmTokens(ctx), nodes: () => rbNodes(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.sub === 'validator') return viewValidator(ctx, r.arg);
   if (r.sub === 'block') return viewBlock(ctx, r.arg);
   if (r.sub === 'tx') return viewTx(ctx, r.arg);
   if (r.sub === 'account') return viewAccount(ctx, r.arg);
   if (r.sub === 'proposal') return viewProposal(ctx, r.arg);
-  ({ overview: () => viewOverview(ctx), endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx), uptime: () => viewUptime(ctx) }[r.page] || viewSoon)();
+  ({ overview: () => withWatch(ctx, viewOverview(ctx)), endpoints: viewEndpoints, validators: () => viewValidators(ctx), blocks: () => viewBlocks(ctx), txs: () => viewTxs(ctx), governance: () => viewGov(ctx), upgrades: () => viewUpgrades(ctx), uptime: () => viewUptime(ctx) }[r.page] || viewSoon)();
 }
 
 /* ---------- controls ---------- */

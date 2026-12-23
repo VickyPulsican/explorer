@@ -1,3 +1,4 @@
+import { watchBtn, csvBtn, alertBtn } from './tools.js';
 import { api } from './net.js';
 import { validators, params, block, blockTime, latestBlock, selfBond } from './data.js';
 import { openDelegate } from './delegate.js';
@@ -49,7 +50,7 @@ export async function viewValidators(ctx) {
     const rows = (tab === 'active' ? data.active : data.inactive).filter((v) => (!q || v.moniker.toLowerCase().includes(q) || v.op.includes(q)) && (!below || !v.overCap));
     const warn = (v) => tab === 'active' && v.overCap;
     const ours = (v) => v.op === c.ourValoper;
-    $('#vtable').innerHTML = card(`<div class="tw"><table class="t wide"><thead><tr>
+    $('#vtable').innerHTML = card(`<div class="pad row sb small muted"><span>${fmt(rows.length)} validators</span>${csvBtn(c.id + '-validators-' + tab)}</div><div class="tw"><table class="t wide"><thead><tr>
       <th scope="col" style="width:5%">#</th><th scope="col" style="width:27%">Validator</th><th scope="col" style="width:17%">Voting power</th>
       ${tab === 'active' ? '<th scope="col" style="width:13%">Cumulative</th>' : '<th scope="col" style="width:13%">Status</th>'}
       <th scope="col" style="width:10%" class="r">Commission</th><th scope="col" style="width:18%">Uptime</th><th scope="col" style="width:10%" class="r"></th></tr></thead><tbody>
@@ -92,7 +93,7 @@ export async function viewValidator(ctx, op) {
       <div class="grow"><div class="row"><h1>${esc(v.moniker)}</h1>${statusChip(v)}${v.op === c.ourValoper ? '<span class="chip">Our validator</span>' : ''}</div>
         <span class="m muted wrap">${esc(v.op)}</span>
         <span class="muted">${web ? `<a href="${esc(web)}" target="_blank" rel="noopener nofollow">${esc(new URL(web).host)}</a>` : ''}${web && v.details ? ' · ' : ''}${esc(v.details || '')}</span></div>
-      <div class="row"><button type="button" class="btn" id="copy-op">Copy address</button>${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri" id="deleg">Delegate with Keplr</button>' : ''}</div>
+      <div class="row"><button type="button" class="btn" id="copy-op">Copy address</button>${watchBtn(c.id, 'validator/' + v.op, v.moniker, 'Validator')}${c.id === 'genesisl1' ? alertBtn('gl1', v.op) : ''}${c.keplr && v.status === 'BOND_STATUS_BONDED' && !v.jailed ? '<button type="button" class="btn pri" id="deleg">Delegate with Keplr</button>' : ''}</div>
     </section>
     ${v.overCap ? `<div class="capwarn">⚠ <span><b>${esc(v.moniker)} has ${pct(v.share)} of total stake</b>, more than ${pct(data.cap, data.cap * 100 % 1 ? 1 : 0)}. For a more decentralized network, consider <a href="#/${c.id}/validators">validators with less stake</a>.</span></div>` : ''}
     <div class="grid4">

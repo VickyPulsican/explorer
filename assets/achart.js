@@ -19,8 +19,9 @@ export function dailyChart(el, d, series, { title, sub, id = 'dc' } = {}) {
     const [, name, col, kind] = S.find((x) => x[0] === k), v = d.map((x) => x[k] ?? null), have = v.filter((x) => x != null);
     const level = kind === 'level', n = v.length;
     const mx = Math.max(...have), mn = Math.min(...have);
-    const top = level ? nice(mx + (mx - mn) * 0.15 + 1) : nice(mx * 1.08);
-    const lo = level ? Math.max(0, Math.floor((mn - (mx - mn) * 0.4 - 1) / (top / 20)) * (top / 20)) : 0;
+    const rng = Math.max(mx - mn, mx * 0.01, 4), st = nice(rng / 3);
+    const top = level ? Math.ceil((mx + rng * 0.25) / st) * st : nice(mx * 1.08);
+    const lo = level ? Math.max(0, Math.floor((mn - rng * 0.6) / st) * st) : 0;
     const y = (x) => ((x - lo) / Math.max(1e-9, top - lo)) * 100;
     const full = (level ? v : v.slice(0, -1)).filter((x) => x != null), avg = full.length ? full.reduce((t, x) => t + x, 0) / full.length : 0;
     const last = have[have.length - 1], pi = v.indexOf(mx);
@@ -36,7 +37,7 @@ export function dailyChart(el, d, series, { title, sub, id = 'dc' } = {}) {
     }
     q('[data-r=chart]').style.setProperty('--c', col);
     q('[data-r=kpi]').innerHTML = kpi.map(([l, val, nt]) => `<div><small>${l}</small><b style="color:${col}">${val}</b><span>${nt}</span></div>`).join('');
-    q('[data-r=axis]').innerHTML = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span style="bottom:${f * 100}%">${kfmt(lo + (top - lo) * f)}</span>`).join('');
+    q('[data-r=axis]').innerHTML = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span style="bottom:${f * 100}%">${level ? fmt(Math.round(lo + (top - lo) * f)) : kfmt(lo + (top - lo) * f)}</span>`).join('');
     const pts = v.map((x, i) => x == null ? null : `${((i + 0.5) / n) * 100},${100 - y(x)}`).filter(Boolean).join(' ');
     const gid = id + k;
     q('[data-r=plot]').innerHTML = `${[0.25, 0.5, 0.75, 1].map((f) => `<i class="gl" style="bottom:${f * 100}%"></i>`).join('')}

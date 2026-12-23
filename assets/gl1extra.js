@@ -37,7 +37,7 @@ export async function gl1Extras(c, el) {
       ${dex ? `<b>$${Number(dex.priceUsd).toFixed(4)} <em class="${chg >= 0 ? 'ok' : 'bad'}">${chg >= 0 ? '▲' : '▼'} ${Math.abs(chg).toFixed(2)}%</em></b>
       <small>liquidity $${short(dex.liquidity?.usd || 0)} · 24h volume $${short(dex.volume?.h24 || 0)} · ${dex.txns?.h24?.buys ?? 0} buys / ${dex.txns?.h24?.sells ?? 0} sells</small>
       <div class="gx-links"><a href="${esc(dex.url)}" target="_blank" rel="noopener">DexScreener ↗</a><a href="https://app.uniswap.org/explore/pools/base/${esc(c.dex.pair)}" target="_blank" rel="noopener">Uniswap pool ↗</a></div>` : '<b>—</b><small>DexScreener did not answer</small>'}</div>`;
-  const ok = stats.filter(Boolean);
+  const ok = stats.filter((s) => s?.traffic?.total);
   if (!ok.length) { $('#gx-rpc').innerHTML = ''; return; }
   const sum = ok.reduce((a, s) => ({ r: a.r + s.traffic.total.requests, b: a.b + s.traffic.total.bytes }), { r: 0, b: 0 });
   $('#gx-rpc').innerHTML = card(`<div class="sect row sb"><div><h2>Our public endpoints · last 24 h</h2><span class="muted small">GL1Infra RPC, REST, EVM and WebSocket endpoints, read from the servers' own access logs</span></div>

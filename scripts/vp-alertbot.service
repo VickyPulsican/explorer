@@ -1,0 +1,21 @@
+[Unit]
+Description=Vicky_Pulsican Explorer Telegram alerts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vpalert
+Group=vpalert
+Environment=TOKEN_FILE=/etc/vp-alertbot/token DB=/var/lib/vp-alertbot/bot.db RBN_API=http://127.0.0.1:8790 HMND_API=http://127.0.0.1:8791 GL1_REST=https://api.gl1infra.online CHECK_SEC=300
+ExecStart=/usr/bin/python3 /usr/local/bin/vp-alertbot.py
+Restart=always
+RestartSec=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vp-alertbot
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

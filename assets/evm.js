@@ -1,5 +1,6 @@
 // EVM chains (first: Redbelly). Data comes from our own indexer API (indexer/evm_indexer.py),
 // which reads a private node; the browser never talks to the node itself.
+import { watchBtn, qrBtn } from './tools.js';
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, icon } from './util.js';
 import { linksRow, marketCard } from './overview-extra.js';
@@ -187,7 +188,7 @@ export async function evmAddress(ctx, a) {
   if (!ctx.current()) return;
   document.title = `${sh(a)} · ${c.name} · Vicky_Pulsican Explorer`;
   const tok = j.token;
-  ctx.main.innerHTML = `<div class="head"><div><h1>${j.contract ? (tok ? esc(tok.name || 'Token') : 'Contract') : 'Address'}</h1><p class="sub m wrap">${esc(a)} <button type="button" class="btn sm" id="cp">Copy</button> <span id="perm"></span></p></div></div>
+  ctx.main.innerHTML = `<div class="head"><div><h1>${j.contract ? (tok ? esc(tok.name || 'Token') : 'Contract') : 'Address'}</h1><p class="sub m wrap">${esc(a)} <button type="button" class="btn sm" id="cp">Copy</button> ${qrBtn(a)} ${watchBtn(c.id, 'address/' + a, j.contract && tok ? (tok.name || sh(a)) : sh(a), j.contract ? 'Contract' : 'Address')} <span id="perm"></span></p></div></div>
     <div class="grid4">
       ${stat('Balance', j.balance == null ? '—' : units(j.balance, 18, 4), j.balance == null ? 'node busy, try again' : esc(c.symbol))}
       ${stat('Transactions', fmt(j.tx_count), j.first_block ? `first seen in block ${fmt(j.first_block)}` : 'none indexed')}

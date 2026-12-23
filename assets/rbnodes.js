@@ -1,5 +1,6 @@
 // Redbelly nodes: governors and candidates from the network's own registry (NetworkConfiguration),
 // and a per-node card (stake, rewards, Redbelly-funded vesting, standing, readiness). Read-only, via our indexer API.
+import { watchBtn, csvBtn, alertBtn } from './tools.js';
 import { idx } from './net.js';
 import { $, esc, fmt, card, avatar, bar } from './util.js';
 import { units } from './evm.js';
@@ -51,7 +52,7 @@ export async function rbNodes(ctx) {
     const L = (tab === 'jailed' || tab === 'tombstoned' ? X : N).filter((n) => (tab === 'all' || (tab === 'auth' ? n.authorized : n.role === tab)) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
       .sort((a, b) => { const x = SK[sk](a), y = SK[sk](b); return (x < y ? -1 : x > y ? 1 : 0) * dir || (a.id ?? 1e9) - (b.id ?? 1e9); });
     const th = (k, l, w, cls = '') => `<th scope="col" style="width:${w}" class="${cls}"><button type="button" class="sortb${sk === k ? ' on' : ''}" data-sk="${k}" aria-label="Sort by ${l}">${l}<i>${sk === k ? (dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
-    $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr>${th('id', 'ID', '8%')}${th('host', 'Node', '34%')}${th('role', 'Role · queue', '15%')}${th('auth', 'Put forward', '11%', 'c')}${th('reg', 'Registered', '14%', 'c')}${th('gov', 'Governor / jail', '18%', 'c')}</tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
+    $('#nlist').innerHTML = card(`<div class="pad row sb small muted"><span>${q ? `${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”` : `${fmt(L.length)} nodes`}</span>${csvBtn('redbelly-nodes-' + tab)}</div>` + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr>${th('id', 'ID', '8%')}${th('host', 'Node', '34%')}${th('role', 'Role · queue', '15%')}${th('auth', 'Put forward', '11%', 'c')}${th('reg', 'Registered', '14%', 'c')}${th('gov', 'Governor / jail', '18%', 'c')}</tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
       : '<div class="pad muted">No node matches.</div>'));
   };
   $('#nlist').addEventListener('click', (e) => { const b = e.target.closest('[data-sk]'); if (!b) return; const k = b.dataset.sk; dir = sk === k ? -dir : (k === 'auth' || k === 'gov' ? -1 : 1); sk = k; draw(); });
@@ -117,7 +118,7 @@ export async function rbNode(ctx, a) {
   ctx.main.innerHTML = `<section class="nhero"><div class="row">${tag ? avatar(tag, '', 'xl') : '<span class="nbadge">#' + n.id + '</span>'}<div>
       <span class="eyebrow">Node #${n.id}${tag ? ' · ' + esc(tag) : ''}</span><h1>${esc(n.host)}</h1>
       <p class="sub m wrap">${esc(n.address)}</p><div class="row">${chip(n)}${n.authorized ? '<span class="nchip ok">Put forward</span>' : ''}${n.exit ? '<span class="nchip bad">Exiting</span>' : ''}</div></div></div>
-      <a class="btn" href="${DAPP}" target="_blank" rel="noopener">Open Node Operator dApp ↗</a></section>
+      <div class="row hbtns">${watchBtn(c.id, 'node/' + n.address, n.host, 'Node #' + n.id)}${alertBtn('rb', n.address)}<a class="btn" href="${DAPP}" target="_blank" rel="noopener">Open Node Operator dApp ↗</a></div></section>
     <div class="grid2 ngrid">
       ${card(`<div class="sect"><h2>Stake & rewards</h2></div><div class="pad">
         <div class="nbig"><b>${rb(n.stake)}</b><span>RBNT staked</span></div>
