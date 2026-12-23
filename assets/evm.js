@@ -22,7 +22,7 @@ export function units(raw, dec = 18, max = 4) {
   return (neg ? '-' : '') + (f.startsWith('<') ? '<0.' + f.slice(1) : w + (f ? '.' + f : ''));
 }
 const sh = (a, n = 6) => a ? `${a.slice(0, n + 2)}…${a.slice(-4)}` : '—';
-const addr = (c, a, me) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>` : `<a class="m" href="#/${c.id}/address/${a}" title="${a}">${sh(a)}</a>`;
+const addr = (c, a, me, n = 6) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a, n)}</span>` : `<a class="m" href="#/${c.id}/address/${a}" title="${a}">${sh(a, n)}</a>`;
 const txl = (c, h, n = 10) => `<a class="m" href="#/${c.id}/tx/${h}" title="${h}">${h.slice(0, n)}…${h.slice(-4)}</a>`;
 const blk = (c, n) => `<a class="m" href="#/${c.id}/block/${n}">${fmt(n)}</a>`;
 const ok = (s) => s === 0 ? '<span class="chip warn">failed</span>' : s === 1 ? '<span class="ok small">●</span>' : '';
@@ -78,7 +78,7 @@ export async function evmOverview(ctx, badge) {
       ].join('');
       if (first) $('#hist').innerHTML = historyNote(c, s);
       $('#eb').innerHTML = b.blocks.map((x) => `<tr><td>${blk(c, x.n)}</td><td class="r">${x.txc}</td><td class="r muted">${fmt(x.gas_used)}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`).join('');
-      $('#et').innerHTML = t.txs.length ? t.txs.map((x) => `<tr><td>${ok(x.status)} ${txl(c, x.hash, 8)}</td><td class="small">${addr(c, x.frm)} → ${x.too ? addr(c, x.too) : '<span class="muted">new contract</span>'}</td><td class="r m">${units(x.value)} <span class="muted small">${esc(c.symbol)}</span></td></tr>`).join('') : '<tr><td colspan="3" class="muted">No transactions yet.</td></tr>';
+      $('#et').innerHTML = t.txs.length ? t.txs.map((x) => `<tr><td>${ok(x.status)} ${txl(c, x.hash, 8)}</td><td class="small ftw">${addr(c, x.frm, null, 4)} → ${x.too ? addr(c, x.too, null, 4) : '<span class="muted">new contract</span>'}</td><td class="r m">${units(x.value)} <span class="muted small">${esc(c.symbol)}</span></td></tr>`).join('') : '<tr><td colspan="3" class="muted">No transactions yet.</td></tr>';
     } catch (e) { if (first) ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
   }
   await tick(true);

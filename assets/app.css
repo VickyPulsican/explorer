@@ -766,3 +766,4 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .abars{height:150px;--c:#2dd4bf}.abars span{position:relative;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 95%,#fff),color-mix(in srgb,var(--c) 45%,transparent))!important;border-radius:5px 5px 2px 2px;box-shadow:0 0 12px -4px var(--c);transition:height .4s cubic-bezier(.2,.9,.2,1)}
 .abars span i{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font-style:normal;font-size:10px;color:var(--muted);opacity:0;white-space:nowrap;padding-bottom:3px}.abars span:hover i{opacity:1}
 @media (max-width:900px){.rbx{grid-template-columns:1fr}}
+.ftw{white-space:nowrap}
