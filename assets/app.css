@@ -846,3 +846,8 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .rpill em.in{background:rgba(45,212,191,.16);color:#5eead4}
 .ntab td.r small{opacity:.7;font-size:11px}
 .ntab .nhost>span{flex-direction:row;align-items:center;gap:8px}.ntab .nhost b{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+/* node card: equal-height cards, notes pinned to the bottom */
+.ngrid{align-items:stretch;margin-bottom:16px}.ngrid>.card{height:100%;display:flex;flex-direction:column;margin:0}
+.ngrid>.card>.pad{flex:1;display:flex;flex-direction:column}.ngrid>.card>.pad>p.small:last-child{margin-top:auto;padding-top:12px}
+.ngrid .kvs{margin:10px 0 0}
+.nrew b{white-space:nowrap;margin-left:12px}

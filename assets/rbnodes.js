@@ -88,7 +88,7 @@ export async function rbNode(ctx, a) {
       <span class="eyebrow">Node #${n.id}${tag ? ' · ' + esc(tag) : ''}</span><h1>${esc(n.host)}</h1>
       <p class="sub m wrap">${esc(n.address)}</p><div class="row">${chip(n)}${n.authorized ? '<span class="nchip ok">Put forward</span>' : ''}${n.exit ? '<span class="nchip bad">Exiting</span>' : ''}</div></div></div>
       <a class="btn" href="${DAPP}" target="_blank" rel="noopener">Open Node Operator dApp ↗</a></section>
-    <div class="grid2">
+    <div class="grid2 ngrid">
       ${card(`<div class="sect"><h2>Stake & rewards</h2></div><div class="pad">
         <div class="nbig"><b>${rb(n.stake)}</b><span>RBNT staked</span></div>
         ${rewards != null ? `<div class="nrew"><span>Rewards and own deposits on top of Redbelly's stake</span><b class="ok">+${rb(rewards.toString())} RBNT</b></div>` : ''}
@@ -97,7 +97,7 @@ export async function rbNode(ctx, a) {
           <div class="kv"><span>Queued withdrawal</span><b>${BigInt(n.pending_withdrawal || '0') > 0n ? `${rb(n.pending_withdrawal)} RBNT · ${unlockIn ? `claimable in ${unlockIn} d` : '<span class="ok">claimable now</span>'}` : 'None'}</b></div>
           ${BigInt(n.owed || '0') > 0n ? `<div class="kv"><span>Credited payment to collect</span><b class="ok">${rb(n.owed)} RBNT · use “Collect credited payment”</b></div>` : ''}
           <div class="kv"><span>Counted for rewards</span><b>${rb(n.min_stake, 0)} – ${rb(n.max_stake, 0)} RBNT</b></div>
-          <div class="kv"><span>Withdraws to</span><b class="m">${n.withdraw_address === '0x13358157f9405af7e0667f161b65485262796c1a' ? 'Redbelly withdraw contract' : sh(n.withdraw_address)}</b></div>
+          <div class="kv"><span>Withdraws to</span><b>${n.withdraw_address === '0x13358157f9405af7e0667f161b65485262796c1a' ? 'Redbelly withdraw contract' : `<span class="m">${sh(n.withdraw_address)}</span>`}</b></div>
         </div>
         <p class="small muted">Since 15 Dec 2026 rewards are added to the stake about every 5 minutes. Withdraw in the dApp; it can be claimed after the cool-off (7 days).</p></div>`)}
       ${funded ? card(`<div class="sect"><h2>Redbelly-funded stake</h2></div><div class="pad">
@@ -112,7 +112,7 @@ export async function rbNode(ctx, a) {
         <p class="small muted">Nothing vests in the first year, then daily over four years. Days in jail do not count and move both dates later; the exit amounts above come straight from the withdraw contract.</p></div>`)
       : card(`<div class="sect"><h2>Funding</h2></div><div class="pad muted">This node is self-funded: everything above the minimum stake can be withdrawn.</div>`)}
     </div>
-    <div class="grid2">
+    <div class="grid2 ngrid">
       ${card(`<div class="sect row sb"><h2>Ready for early 2027</h2>${allReady ? '<span class="nchip ok">All set</span>' : '<span class="nchip warn">Action needed</span>'}</div><div class="pad">
         <ul class="ready">${ready.map(([l, ok]) => `<li class="${ok ? 'ok' : 'no'}"><i>${ok ? '✓' : '!'}</i>${l}</li>`).join('')}</ul>
         <p class="small muted">From early 2027 only candidates that are put forward as governors are paid${n.pay_only_authorized ? ' (this rule is on now)' : ''}. Set the keys and put the node forward on the dApp's Governance page.</p></div>`)}
