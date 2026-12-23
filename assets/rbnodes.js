@@ -54,8 +54,11 @@ export async function rbNodes(ctx) {
   $('#nf').onsubmit = (e) => {
     e.preventDefault();
     const v = $('#ni').value.trim().toLowerCase();
-    const hit = /^0x[0-9a-f]{40}$/.test(v) ? v : N.find((n) => (n.host || '').toLowerCase() === v || (n.host || '').toLowerCase().includes(v))?.address;
-    if (hit) location.hash = `#/${c.id}/node/${hit}`; else $('#ni').setCustomValidity('No registered node with that address or hostname'), $('#ni').reportValidity(), setTimeout(() => $('#ni').setCustomValidity(''), 2000);
+    const all = [...N, ...X], exact = /^0x[0-9a-f]{40}$/.test(v) ? v : all.find((n) => (n.host || '').toLowerCase() === v)?.address;
+    if (exact) { location.hash = `#/${c.id}/node/${exact}`; return; }
+    // not exact: show the matches in the list instead of guessing
+    tab = 'all'; ctx.main.querySelectorAll('[data-nt]').forEach((x) => x.setAttribute('aria-selected', x.dataset.nt === 'all'));
+    $('#nq').value = v; draw(); $('#nlist').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   draw();
 }

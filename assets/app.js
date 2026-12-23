@@ -1,5 +1,5 @@
 import { CHAINS, chainById } from './chains.js';
-import { api, probe, health, onHealth, pin, pinned, pinnedKind, pinKind, unpinAll } from './net.js';
+import { api, idx, probe, health, onHealth, pin, pinned, pinnedKind, pinKind, unpinAll } from './net.js';
 import { $, esc, fmt, ago, b64hex, amount, short, icon, card, stat, bar, kv, errBox, avatar, fillAvatars } from './util.js';
 import { validators, params, latestBlock, block as getBlock, blockTime } from './data.js';
 import { viewValidators, viewValidator } from './validators.js';
@@ -386,7 +386,7 @@ $('#search').onsubmit = async (e) => {
     if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
     if (/^0x[0-9a-fA-F]{40}$/.test(q)) return go2(`#/${c.id}/address/${q.toLowerCase()}`);
     if (/^(0x)?[0-9a-fA-F]{64}$/.test(q)) return go2(`#/${c.id}/tx/0x${q.replace(/^0x/, '').toLowerCase()}`);
-    say('Type a block number, a 0x address or a 0x transaction hash.');
+    say(c.nodes ? 'Type a block number, a 0x address or hash, a node hostname or a token symbol.' : 'Type a block number, a 0x address or a 0x transaction hash.');
     return;
   }
   if (q.startsWith(c.prefix + 'valoper1')) { location.hash = `#/${c.id}/validator/${q}`; return; }
@@ -431,6 +431,23 @@ $('#search').onsubmit = async (e) => {
     pagesOf(c).filter(([, n]) => n.toLowerCase().startsWith(low)).slice(0, 2)
       .forEach(([k, n, d]) => out.push({ group: 'Pages', href: `#/${c.id}/${k}`, html: `${esc(n)}`, meta: c.name, ico: icon(d, 16) }));
     items = out; sel = items.length ? 0 : -1; render();
+    if (evm && t.length >= 2 && !/^\d+$/.test(t) && !/^0x[0-9a-f]{20,}$/i.test(t)) {
+      try {
+        const [nd, tk] = await Promise.all([c.nodes ? (c._nodesP ||= idx(c, '/v1/nodes').catch((e) => { c._nodesP = null; throw e; })) : null, (c._tokP ||= idx(c, '/v1/tokens?limit=200').catch(() => ({ tokens: [] })))]);
+        if (my !== seq) return;
+        const n0 = low.replace(/^#/, '');
+        const ns = nd ? [...nd.nodes, ...(nd.jailed || [])].filter((n) => (n.host || '').toLowerCase().includes(low) || String(n.id) === n0)
+          .sort((a, b) => ((b.host || '').toLowerCase().startsWith(low) - (a.host || '').toLowerCase().startsWith(low)) || (a.id ?? 1e9) - (b.id ?? 1e9)).slice(0, 6) : [];
+        const ts = (tk.tokens || []).filter((x) => (x.symbol || '').toLowerCase().includes(low) || (x.name || '').toLowerCase().includes(low)).slice(0, 4);
+        const tag = { 'vickyrbnt.online': 'Vicky_Pulsican' };
+        items = [...ns.map((n) => ({ group: `Nodes · ${c.name}`, href: `#/${c.id}/node/${n.address}`,
+          html: `<b>${esc(n.host)}</b>${tag[n.host] ? ` <span class="you">${tag[n.host]}</span>` : ''}`, meta: `#${n.id} · ${n.role === 'governor' ? 'Governor' : n.role === 'jailed' ? 'Jailed' : 'Candidate'}`,
+          ico: tag[n.host] ? avatar(tag[n.host], '', 'sm') : icon('M4 5h16v5H4zM4 14h16v5H4z', 16) })),
+          ...ts.map((x) => ({ group: `Tokens · ${c.name}`, href: `#/${c.id}/token/${x.a}`, html: `<b>${esc(x.symbol || '?')}</b> <span class="muted">${esc(x.name || '')}</span>`, meta: `${fmt(x.xfers)} transfers`, ico: icon('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 16) })), ...out];
+        sel = items.length ? 0 : -1; render();
+      } catch {}
+      return;
+    }
     if (evm || t.length < 2 || /^\d+$/.test(t)) return;
     try {
       const { all } = await validators(c);
