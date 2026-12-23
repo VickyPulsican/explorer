@@ -744,3 +744,4 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .urow .sigstrip .sb{-webkit-box-reflect:none;box-shadow:none;transition:none;animation:none}
 .urow .sigstrip .sb:hover{transform:none}
 .urow:hover{transform:none}
+.urow[hidden],.ucell[hidden]{display:none!important}
