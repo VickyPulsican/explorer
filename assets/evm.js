@@ -54,9 +54,10 @@ export async function evmOverview(ctx, badge) {
       <div class="hero-r"><span class="livebadge"><span class="dot live"></span>Live</span><span class="hero-h" id="hh"><span class="sk"></span></span><span class="small muted">latest block</span></div>
     </section>
     ${c.coingecko ? '<div id="market"><div class="card pad muted">Loading market price…</div></div>' : ''}
-    <div class="grid4" id="stats">${['Block height', 'Avg block time', 'Transactions', 'Indexed history'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
+    <div class="grid4" id="stats">${['Block height', 'Last block', 'Transactions', 'Indexed history'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div>
     <div id="hist"></div>
     <div id="rbnet"></div>
+    <div class="grid2 rbgrid" id="rbrow"></div>
     <div class="grid2">
       ${card(`<div class="sect row sb"><h2>Latest blocks</h2><a class="small" href="#/${c.id}/blocks">All blocks →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Height</th><th scope="col" style="width:20%" class="r">Txs</th><th scope="col" style="width:25%" class="r">Gas used</th><th scope="col" style="width:25%" class="r">Age</th></tr></thead><tbody id="eb"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
       ${card(`<div class="sect row sb"><h2>Latest transactions</h2><a class="small" href="#/${c.id}/txs">All transactions →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Hash</th><th scope="col" style="width:40%">From → To</th><th scope="col" style="width:30%" class="r">Value</th></tr></thead><tbody id="et"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody></table></div>`)}
@@ -64,6 +65,7 @@ export async function evmOverview(ctx, badge) {
     <div id="daily"></div>`;
   if (c.coingecko) marketCard(c, $('#market'));
   rbPanel(ctx);
+  rhythm(ctx);
   activity(ctx);
   async function tick(first) {
     try {
@@ -71,8 +73,8 @@ export async function evmOverview(ctx, badge) {
       if (!ctx.current()) return;
       $('#hh').textContent = '#' + fmt(s.tip);
       $('#stats').innerHTML = [
-        stat('Block height', fmt(s.tip), s.block_time ? `+1 every ~${s.block_time.toFixed(1)} s` : '&nbsp;', '', IC.h),
-        stat('Avg block time', s.block_time ? s.block_time.toFixed(1) + ' s' : '—', 'last 100 blocks', '', IC.t),
+        stat('Block height', fmt(s.tip), 'final as soon as it is committed', '', IC.h),
+        stat('Last block', b.blocks[0] ? ago(ts(b.blocks[0].ts)) : '—', 'a block is made only when there are transactions', '', IC.t),
         stat('Transactions', fmt(s.txs_indexed), s.txs_yesterday != null ? `${fmt(s.txs_yesterday)} yesterday · indexed` : 'indexed so far', '', IC.x),
         stat('Indexed history', s.history_pct + '%', s.history_from > 1 ? `from block ${fmt(s.history_from)}` : 'complete, from block 1', bar(s.history_pct), IC.d),
       ].join('');
@@ -270,7 +272,7 @@ async function rbPanel(ctx) {
   if (!ctx.current() || !n || (!n.metrics && n.price_usd == null)) return;
   const m = n.metrics || {};
   const tiles = [
-    ['Governors', m.governor_count != null ? fmt(m.governor_count) : '—', 'nodes running consensus', 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z'],
+    ['Governors', m.governor_count != null ? fmt(m.governor_count) : '—', n.last_rotation ? `last rotation ${ts(n.last_rotation).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'nodes running consensus', 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z'],
     ['Superblock', m.super_block_index != null ? '#' + fmt(m.super_block_index) : '—', 'DBFT round, final on commit', 'M21 16V8l-9-5-9 5v8l9 5 9-5z'],
     ['RBNT price', usd(n.price_usd), n.price_ts ? 'on-chain feed · ' + ago(ts(n.price_ts)) : 'on-chain feed', 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'],
     ['Transfer cost', usd(n.transfer_usd), 'a plain 21,000-gas send', 'M7 7h13l-3-3M17 17H4l3 3'],
@@ -301,16 +303,64 @@ async function activity(ctx) {
   if (!d || !d.length || !ctx.current()) return;
   const sum = (k) => d.reduce((t, x) => t + (x[k] || 0), 0);
   const okRate = sum('txs') ? ((sum('txs') - sum('failed')) / sum('txs')) * 100 : null;
-  const S = [['txs', 'Transactions', '#2dd4bf'], ['active', 'Active wallets', '#60a5fa'], ['contracts', 'New contracts', '#fbbf24']].filter(([k]) => d.some((x) => x[k] != null));
+  const S = [['txs', 'Transactions', '#2dd4bf'], ['active', 'Active wallets', '#60a5fa'], ['contracts', 'New contracts', '#fbbf24'], ['fees', 'Fees (RBNT)', '#f43f5e']].filter(([k]) => d.some((x) => x[k] != null));
   $('#daily').innerHTML = card(`<div class="sect row sb"><div><h2>Network activity</h2><span class="muted small">last ${d.length} days, UTC${okRate != null ? ` · <b class="ok">${okRate.toFixed(1)}%</b> of transactions succeeded` : ''}</span></div>
     <div class="tabs" role="tablist">${S.map(([k, l], i) => `<button type="button" role="tab" aria-selected="${!i}" data-ak="${k}">${l}</button>`).join('')}</div></div>
-    <div class="pad"><div class="achips">${S.map(([k, l, col]) => `<span style="--c:${col}"><b>${fmt(sum(k))}</b>${l.toLowerCase()} in ${d.length} days</span>`).join('')}</div>
+    <div class="pad"><div class="achips">${S.map(([k, l, col]) => `<span style="--c:${col}"><b>${fmt(Math.round(sum(k)))}</b>${l.toLowerCase()} in ${d.length} days</span>`).join('')}</div>
     <div class="dbars abars" id="abars"></div><div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
   const draw = (k) => {
     const col = S.find((x) => x[0] === k)[2], max = Math.max(1, ...d.map((x) => x[k] || 0));
     $('#abars').style.setProperty('--c', col);
-    $('#abars').innerHTML = d.map((x) => `<span title="${x.day}: ${fmt(x[k] || 0)}" style="height:${Math.max(2, ((x[k] || 0) / max) * 100)}%"><i>${x[k] ? fmt(x[k]) : ''}</i></span>`).join('');
+    $('#abars').innerHTML = d.map((x) => `<span title="${x.day}: ${fmt(Math.round(x[k] || 0))}" style="height:${Math.max(2, ((x[k] || 0) / max) * 100)}%"><i>${x[k] ? fmt(Math.round(x[k])) : ''}</i></span>`).join('');
   };
   ctx.main.querySelectorAll('[data-ak]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-ak]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(b.dataset.ak); });
   draw(S[0][0]);
+}
+
+/* ---------- Redbelly: block rhythm + fee split ---------- */
+// Official policy (vine.redbelly.network/fees-distribution): share by average daily transactions
+const FEE_TIERS = [[1e6, [30, 30, 40, 0]], [2e6, [30, 30, 40, 5]], [3e6, [25, 30, 40, 5]], [4e6, [20, 30, 45, 5]], [6e6, [15, 30, 50, 5]], [Infinity, [10, 30, 55, 5]]];
+const feeSplit = (avg) => FEE_TIERS.find(([lim]) => avg < lim)[1];
+const dur = (s) => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+
+async function rhythm(ctx) {
+  const c = ctx.chain;
+  let net = null, act = null;
+  const draw = async (first) => {
+    let r; try { r = await idx(c, '/v1/rhythm'); } catch { return; }
+    if (!ctx.current() || !r.blocks?.length) return;
+    if (first) {
+      [net, act] = await Promise.all([idx(c, '/v1/network').catch(() => null), idx(c, '/v1/activity?days=30').catch(() => null)]);
+      if (!ctx.current()) return;
+    }
+    const B = r.blocks, now = r.now, R = B.slice(-41), gaps = R.slice(1).map((b, i) => b.ts - R[i].ts).filter((g) => g >= 0).sort((a, b) => a - b);
+    const med = gaps.length ? gaps[Math.floor(gaps.length / 2)] : null, p90 = gaps.length ? gaps[Math.floor(gaps.length * 0.9)] : null;
+    const last = B[B.length - 1], W = 30 * 60, x0 = now - W;
+    const inView = B.filter((b) => b.ts >= x0);
+    const stems = inView.map((b) => {
+      const x = ((b.ts - x0) / W) * 100, h = 18 + Math.min(82, Math.log2(1 + b.txc) * 22);
+      return `<a class="stem" href="#/${c.id}/block/${b.n}" style="left:${x.toFixed(2)}%;height:${h.toFixed(0)}%" title="#${fmt(b.n)} · ${b.txc} tx · ${ago(ts(b.ts))}"><i></i></a>`;
+    }).join('');
+    const days = act?.days || [], avg = days.length ? days.reduce((t, d) => t + d.txs, 0) / days.length : 0;
+    const [rb, iss, op, burn] = feeSplit(avg), fees = r.today.fees || 0, px = net?.price_usd;
+    const part = (pct) => `${fmt(Math.round((fees * pct) / 100))} RBNT${px ? ` <span class="muted">≈ $${((fees * pct) / 100 * px).toFixed(2)}</span>` : ''}`;
+    $('#rbrow').innerHTML = `
+      <section class="card rbr"><div class="sect row sb"><h2>Block rhythm</h2><span class="muted small">last 30 min · blocks come in bursts</span></div>
+        <div class="pad"><div class="rbkpi"><div><b id="rbago">${dur(now - last.ts)}</b><small>since last block</small></div><div><b>${med != null ? dur(med) : '—'}</b><small>median gap · last 40</small></div><div><b>${p90 != null ? dur(p90) : '—'}</b><small>p90 gap</small></div><div><b>${fmt(r.today.blocks)}</b><small>blocks today</small></div></div>
+        <div class="stems">${stems || '<span class="muted small">No blocks in the last 30 minutes. Redbelly makes a block only when there is a transaction.</span>'}<span class="nowline"></span></div>
+        <div class="row sb small muted"><span>−30 min</span><span>−15 min</span><span>now</span></div>
+        <p class="small muted">Stem height grows with the number of transactions. Click a stem to open the block.</p></div></section>
+      <section class="card rbf"><div class="sect row sb"><h2>Fees today</h2><span class="muted small">${fmt(r.today.txs)} transactions since 00:00 UTC</span></div>
+        <div class="pad"><div class="rbfee"><b>${fmt(Math.round(fees))} <span>RBNT</span></b>${px ? `<small>≈ $${(fees * px).toFixed(2)}</small>` : ''}</div>
+        <div class="splitbar"><span style="flex:${op};--c:#2dd4bf" title="Node operators ${op}%"></span><span style="flex:${rb};--c:#f43f5e" title="Redbelly ${rb}%"></span><span style="flex:${iss};--c:#60a5fa" title="Issuers ${iss}%"></span>${burn ? `<span style="flex:${burn};--c:#a3a3a3" title="Burnt ${burn}%"></span>` : ''}</div>
+        <div class="splitlist">
+          <div><i style="--c:#2dd4bf"></i><span>Node operators · ${op}%</span><b>${part(op)}</b></div>
+          <div><i style="--c:#f43f5e"></i><span>Redbelly Network · ${rb}%</span><b>${part(rb)}</b></div>
+          <div><i style="--c:#60a5fa"></i><span>Accredited issuers · ${iss}%</span><b>${part(iss)}</b></div>
+          ${burn ? `<div><i style="--c:#a3a3a3"></i><span>Burnt · ${burn}%</span><b>${part(burn)}</b></div>` : ''}
+        </div>
+        <p class="small muted">Split from Redbelly's <a href="https://vine.redbelly.network/fees-distribution" target="_blank" rel="noopener">fee policy</a> at ~${fmt(Math.round(avg))} transactions a day. Within the operators' share a governor gets twice a candidate's portion. Payouts happen about every 1,000 s.</p></div></section>`;
+  };
+  await draw(true);
+  ctx.every(15000, () => draw(false));
 }

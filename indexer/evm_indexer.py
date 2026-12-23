@@ -490,6 +490,10 @@ def route(S, db, p, q):
                 if pr[2]:
                     out["transfer_usd"] = int(pr[2], 16) * 21000 / 1e18 * out["price_usd"]
             out["pricefeed"] = feed
+        rc = registry_addr(S, "reconfiguration")
+        if rc:
+            lr = S.cached(("reconf",), 600, lambda: S.node.call("eth_call", [{"to": rc, "data": "0x406e6992"}, "latest"]))
+            out["last_rotation"] = int(lr, 16) if lr and lr != "0x" else None
         return 200, out, 15
     if p == ["activity"]:
         days = max(1, min(int(q.get("days", 30)), 90))
@@ -499,10 +503,10 @@ def route(S, db, p, q):
             for d in range(days - 1, -1, -1):
                 t0 = today - d * 86400
                 b = day_bounds(db, t0, t0 + 86400)
-                row = {"day": time.strftime("%Y-%m-%d", time.gmtime(t0)), "txs": 0, "active": 0, "contracts": 0, "failed": 0}
+                row = {"day": time.strftime("%Y-%m-%d", time.gmtime(t0)), "txs": 0, "active": 0, "contracts": 0, "failed": 0, "fees": 0}
                 if b:
-                    r = db.execute("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
-                    row.update(txs=r[0], active=r[1], contracts=r[2], failed=r[3] or 0)
+                    r = db.execute("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0), SUM(CAST(fee AS REAL)) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
+                    row.update(txs=r[0], active=r[1], contracts=r[2], failed=r[3] or 0, fees=round((r[4] or 0) / 1e18, 4))
                 res.append(row)
             return res
         hit = S.cache.get(("activity", days))
@@ -513,6 +517,15 @@ def route(S, db, p, q):
             with S.lock:
                 S.cache[("activity", days)] = (time.time(), res)
         return 200, {"days": res}, 600
+    if p == ["rhythm"]:
+        last = rows(db.execute("SELECT n, ts, txc FROM blocks ORDER BY n DESC LIMIT 120"))[::-1]
+        t0 = int(time.time()) // 86400 * 86400
+        b = day_bounds(db, t0, t0 + 86400)
+        today = {"blocks": 0, "txs": 0, "fees": 0}
+        if b:
+            r = db.execute("SELECT COUNT(*), SUM(CAST(fee AS REAL)) FROM txs WHERE n BETWEEN ? AND ?", b).fetchone()
+            today = {"blocks": b[1] - b[0] + 1, "txs": r[0], "fees": round((r[1] or 0) / 1e18, 4)}
+        return 200, {"blocks": last, "today": today, "now": int(time.time())}, 3
     return 404, {"error": "unknown path"}, 60
 
 
