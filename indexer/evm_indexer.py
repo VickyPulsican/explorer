@@ -390,7 +390,29 @@ def rb_nodes(S):
         return {"governors": len(gov), "candidates": len(allx) - len(gov), "nodes": nodes,
                 "pay_only_authorized": bool(int(extra[0], 16)), "paid_candidate_limit": int(extra[1], 16),
                 "authorized_total": int(extra[2], 16), "at": int(time.time())}
-    return S.cached(("rbnodes",), 600, build)
+    # stale-while-revalidate: the list takes ~15 s to read (node rate limit), so never make a visitor wait for it
+    st = getattr(S, "_rbn", None)
+    if st and time.time() - st[0] < 600:
+        return st[1]
+    if st:
+        if not getattr(S, "_rbn_busy", False):
+            S._rbn_busy = True
+            def bg():
+                try:
+                    S._rbn = (time.time(), build())
+                except Exception as e:
+                    print(f"nodes refresh failed: {e}", file=sys.stderr, flush=True)
+                finally:
+                    S._rbn_busy = False
+            threading.Thread(target=bg, daemon=True).start()
+        return st[1]
+    try:
+        r = build()
+    except Exception as e:
+        print(f"nodes build failed: {e}", file=sys.stderr, flush=True)
+        return None
+    S._rbn = (time.time(), r)
+    return r
 
 
 def rb_node(S, a):
@@ -705,6 +727,7 @@ def main():
         host, port = a.listen.rsplit(":", 1)
         srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
         srv.metrics_url = a.metrics or None
+        threading.Thread(target=lambda: rb_nodes(srv), daemon=True).start()  # warm the node list
         print(f"API on http://{a.listen}", flush=True)
         srv.serve_forever()
 

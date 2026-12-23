@@ -18,11 +18,11 @@ export async function rbNodes(ctx) {
     <div id="nsum" class="grid4">${card('<div class="pad muted">Loading the registry…</div>')}</div>
     <section class="card nfind"><div class="pad row sb"><div><b>Check a node</b><p class="small muted">Paste a node address, or type a hostname, to open its stake, rewards, vesting and readiness card.</p></div>
       <form id="nf" class="rbform" autocomplete="off"><input id="ni" class="m" placeholder="0x… node address or hostname" spellcheck="false" aria-label="Node address or hostname"><button class="btn primary" type="submit">Open</button></form></div></section>
-    <div class="utools"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-nt="governor">Governors</button><button type="button" role="tab" aria-selected="false" data-nt="candidate">Candidates</button><button type="button" role="tab" aria-selected="false" data-nt="auth">Put forward</button></div>
-      <label class="filter"><span class="sr">Filter</span><input id="nq" type="search" placeholder="Filter by hostname or ID" autocomplete="off"></label></div>
+    <div class="utools"><div class="tabs" role="tablist" id="ntabs"></div>
+      <label class="filter"><span class="sr">Filter</span><input id="nq" type="search" placeholder="Filter by hostname or #ID" autocomplete="off"></label></div>
     <div id="nlist"></div>`;
   let r;
-  try { r = await idx(c, '/v1/nodes'); } catch (e) { $('#nsum').innerHTML = card(`<div class="pad err">The node registry did not answer (${esc(e.message || e)}).</div>`); return; }
+  try { r = await idx(c, '/v1/nodes'); } catch { $('#nsum').innerHTML = card(`<div class="pad err">The node list is being read from the chain right now (it takes about 20 seconds after a restart). This page retries on its own.</div>`); setTimeout(() => { if (ctx.current()) rbNodes(ctx); }, 8000); return; }
   if (!ctx.current()) return;
   const N = r.nodes;
   $('#nsum').innerHTML = [
@@ -31,20 +31,23 @@ export async function rbNodes(ctx) {
     ['Put forward', fmt(r.authorized_total), 'authorized governors, seated or not'],
     ['Pay rule', r.pay_only_authorized ? 'On' : 'Not yet', r.pay_only_authorized ? 'only authorized candidates are paid' : 'from early 2027 only authorized candidates are paid'],
   ].map(([l, v, n]) => `<div class="card stat"><span class="lbl">${l}</span><span class="val">${v}</span><span class="note">${n}</span></div>`).join('');
-  let tab = 'governor';
+  let tab = 'all';
+  const cnt = { all: N.length, governor: N.filter((n) => n.role === 'governor').length, candidate: N.filter((n) => n.role === 'candidate').length, auth: N.filter((n) => n.authorized).length };
+  $('#ntabs').innerHTML = [['all', 'All nodes'], ['governor', 'Governors'], ['candidate', 'Candidates'], ['auth', 'Put forward']]
+    .map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === tab}" data-nt="${k}">${l} <span class="tcount">${fmt(cnt[k])}</span></button>`).join('');
   const row = (n) => {
     const tag = OURS[n.host];
     return `<tr class="${tag ? 'mine' : ''}" data-a="${n.address}"><td class="m muted">#${n.id ?? '—'}</td>
-      <td><a class="nhost" href="#/${c.id}/node/${n.address}">${tag ? avatar(tag, '', 'sm') : `<span class="nav-dot ${n.redbelly ? 'rb' : ''}"></span>`}<span><b>${esc(n.host || sh(n.address))}</b>${tag ? ` <span class="you">${esc(tag)}</span>` : ''}<small class="m muted">${sh(n.address)}</small></span></a></td>
+      <td><a class="nhost" href="#/${c.id}/node/${n.address}">${tag ? avatar(tag, '', 'sm') : `<span class="nav-dot ${n.redbelly ? 'rb' : ''}"></span>`}<span><b>${esc(n.host || sh(n.address))}${tag ? ` <span class="you">${esc(tag)}</span>` : ''}</b></span></a></td>
       <td>${chip(n)}</td><td>${n.authorized ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'}</td>
       <td class="r muted">${day(n.registered)}</td><td class="r muted">${n.role === 'governor' ? (n.last_governor ? `<span class="ok">since ${day(n.last_governor)}</span> <small>(${span(n.last_governor)})</small>` : '<span class="ok">now</span>') : n.last_governor ? day(n.last_governor) : 'never'}</td></tr>`;
   };
   const draw = () => {
     const q = $('#nq').value.trim().toLowerCase();
-    const L = N.filter((n) => (tab === 'auth' ? n.authorized : n.role === tab) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
-      .sort((a, b) => (OURS[b.host] ? 1 : 0) - (OURS[a.host] ? 1 : 0) || (a.id ?? 1e9) - (b.id ?? 1e9));
-    $('#nlist').innerHTML = card(L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
-      : '<div class="pad muted">No node matches.</div>');
+    const L = N.filter((n) => (tab === 'all' || (tab === 'auth' ? n.authorized : n.role === tab)) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
+      .sort((a, b) => (OURS[b.host] ? 1 : 0) - (OURS[a.host] ? 1 : 0) || (a.role === b.role ? 0 : a.role === 'governor' ? -1 : 1) || (a.id ?? 1e9) - (b.id ?? 1e9));
+    $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
+      : '<div class="pad muted">No node matches.</div>'));
   };
   ctx.main.querySelectorAll('[data-nt]').forEach((b) => b.onclick = () => { tab = b.dataset.nt; ctx.main.querySelectorAll('[data-nt]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(); });
   $('#nq').oninput = draw;
