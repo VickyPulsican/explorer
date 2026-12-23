@@ -56,11 +56,16 @@ export async function connectWallet(c, pid = 'keplr') {
 }
 export const connectKeplr = (c) => connectWallet(c, 'keplr');
 export function disconnect(c) { delete wallets[c.id]; try { sessionStorage.removeItem('vp-wallet:' + c.id); } catch {} subs.forEach((f) => f(c, null)); }
+// reconnect a wallet the visitor connected earlier in this tab: once per chain per page load,
+// and never again if it was declined or the wallet is locked (no popup on every page change)
+const tried = new Set();
 export function autoReconnect(c) {
+  if (tried.has(c.id) || wallets[c.id]) return;
+  tried.add(c.id);
   let pid = null; try { pid = sessionStorage.getItem('vp-wallet:' + c.id); } catch {}
   if (pid === '1') pid = 'keplr';
   const p = PROVIDERS.find((x) => x.id === pid);
-  if (p && !wallets[c.id] && p.get()) connectWallet(c, pid).catch(() => {});
+  if (p && p.get()) connectWallet(c, pid).catch(() => { try { sessionStorage.removeItem('vp-wallet:' + c.id); } catch {} });
 }
 // picker: resolves with the key, or null if closed
 export function pickWallet(c) {
