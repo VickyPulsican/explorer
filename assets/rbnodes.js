@@ -39,16 +39,22 @@ export async function rbNodes(ctx) {
     const tag = OURS[n.host];
     return `<tr class="${tag ? 'mine' : ''}" data-a="${n.address}"><td class="m muted">#${n.id ?? '—'}</td>
       <td><a class="nhost" href="#/${c.id}/node/${n.address}">${tag ? avatar(tag, '', 'sm') : `<span class="ndot ${n.role}"></span>`}<span><b>${esc(n.host || sh(n.address))}${tag ? ` <span class="you">${esc(tag)}</span>` : ''}</b></span></a></td>
-      <td class="nw">${n.queue ? `<span class="rpill cand" title="Candidate · place ${n.queue} in the queue; the first ${LIM} are paid"><span>Candidate</span><em class="${n.queue <= LIM ? 'in' : ''}">#${n.queue}</em></span>` : chip(n)}</td><td>${n.authorized ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'}</td>
-      <td class="r muted">${day(n.registered)}</td><td class="r muted">${n.role === 'jailed' ? `<span class="bad">jailed ${day(n.jailed_at)}</span><small> · ${n.jailings}× · free after ${day(n.jailed_at + n.days_to_serve * 86400)}</small>` : n.role === 'tombstoned' ? '<span class="bad">removed for good</span>' : n.role === 'governor' ? (n.last_governor ? `<span class="ok">since ${day(n.last_governor)}</span> <small>(${span(n.last_governor)})</small>` : '<span class="ok">now</span>') : n.last_governor ? day(n.last_governor) : 'never'}</td></tr>`;
+      <td class="nw">${n.queue ? `<span class="rpill cand" title="Candidate · place ${n.queue} in the queue; the first ${LIM} are paid"><span>Candidate</span><em class="${n.queue <= LIM ? 'in' : ''}">#${n.queue}</em></span>` : chip(n)}</td><td class="c">${n.authorized ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'}</td>
+      <td class="c muted">${day(n.registered)}</td><td class="c muted">${n.role === 'jailed' ? `<span class="bad">jailed ${day(n.jailed_at)}</span><small> · ${n.jailings}× · free after ${day(n.jailed_at + n.days_to_serve * 86400)}</small>` : n.role === 'tombstoned' ? '<span class="bad">removed for good</span>' : n.role === 'governor' ? (n.last_governor ? `<span class="ok">since ${day(n.last_governor)}</span> <small>(${span(n.last_governor)})</small>` : '<span class="ok">now</span>') : n.last_governor ? day(n.last_governor) : 'never'}</td></tr>`;
   };
+  let sk = 'id', dir = 1;
+  const RO = { governor: 0, candidate: 1, jailed: 2, tombstoned: 3 };
+  const SK = { id: (n) => n.id ?? 1e9, host: (n) => (n.host || '').toLowerCase(), role: (n) => (RO[n.role] ?? 9) * 1e4 + (n.queue || 0),
+    auth: (n) => (n.authorized ? 1 : 0), reg: (n) => n.registered || 0, gov: (n) => n.role === 'jailed' ? n.jailed_at || 0 : n.last_governor || 0 };
   const draw = () => {
     const q = $('#nq').value.trim().toLowerCase();
     const L = (tab === 'jailed' || tab === 'tombstoned' ? X : N).filter((n) => (tab === 'all' || (tab === 'auth' ? n.authorized : n.role === tab)) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
-      .sort((a, b) => (a.id ?? 1e9) - (b.id ?? 1e9));
-    $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role · queue</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor / jail</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
+      .sort((a, b) => { const x = SK[sk](a), y = SK[sk](b); return (x < y ? -1 : x > y ? 1 : 0) * dir || (a.id ?? 1e9) - (b.id ?? 1e9); });
+    const th = (k, l, w, cls = '') => `<th scope="col" style="width:${w}" class="${cls}"><button type="button" class="sortb${sk === k ? ' on' : ''}" data-sk="${k}" aria-label="Sort by ${l}">${l}<i>${sk === k ? (dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
+    $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr>${th('id', 'ID', '8%')}${th('host', 'Node', '34%')}${th('role', 'Role · queue', '15%')}${th('auth', 'Put forward', '11%', 'c')}${th('reg', 'Registered', '14%', 'c')}${th('gov', 'Governor / jail', '18%', 'c')}</tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
       : '<div class="pad muted">No node matches.</div>'));
   };
+  $('#nlist').addEventListener('click', (e) => { const b = e.target.closest('[data-sk]'); if (!b) return; const k = b.dataset.sk; dir = sk === k ? -dir : (k === 'auth' || k === 'gov' ? -1 : 1); sk = k; draw(); });
   ctx.main.querySelectorAll('[data-nt]').forEach((b) => b.onclick = () => { tab = b.dataset.nt; ctx.main.querySelectorAll('[data-nt]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(); });
   $('#nq').oninput = draw;
   $('#nf').onsubmit = (e) => {

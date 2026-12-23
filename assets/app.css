@@ -853,3 +853,7 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .nrew b{white-space:nowrap;margin-left:12px}
 .nfwrap{position:relative}.nsugg{top:calc(100% + 6px);left:0;right:0}.nsugg .ndot{margin:0 4px}
 .nsugg .sg-t{display:flex;align-items:center;gap:6px;overflow:visible;white-space:nowrap}.nsugg .you{flex:none}
+.ntab th.c,.ntab td.c{text-align:center}.ntab td.c{padding-left:18px;padding-right:18px}
+.sortb{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit}
+.sortb i{font-style:normal;font-size:9px;opacity:.45}.sortb:hover{color:var(--text)}.sortb.on{color:var(--text)}.sortb.on i{opacity:1;color:#38bdf8}
+.sortb:focus-visible{outline:2px solid #38bdf8;outline-offset:3px;border-radius:4px}
