@@ -147,7 +147,7 @@ function renderPill() {
   pill.href = `#/${c.id}/endpoints`;
   const manual = h.manual || pinnedKind(c, 'rpc') || pinnedKind(c, 'api');
   if (!h.at) { pill.innerHTML = '<span class="dot wait"></span>Connecting…'; return; }
-  pill.innerHTML = b ? `<span class="dot live"></span><span class="ep-t">${manual ? '' : 'Auto · '}${esc(b.name)}</span>${icon('m7 10 5 5 5-5', 14)}` : '<span class="dot bad"></span>No endpoint';
+  pill.innerHTML = b ? `<span class="dot live"></span><span class="ep-t" title="${esc(manual ? '' : 'Auto · ')}${esc(b.name)}">${manual ? esc(b.name) : 'Auto'}</span>${icon('m7 10 5 5 5-5', 14)}` : '<span class="dot bad"></span>No endpoint';
   pill.title = 'Endpoint in use (click to change)';
   if ($('#ep-pop')) openEpMenu(true);
 }

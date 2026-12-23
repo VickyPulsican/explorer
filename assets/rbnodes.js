@@ -45,7 +45,7 @@ export async function rbNodes(ctx) {
   const draw = () => {
     const q = $('#nq').value.trim().toLowerCase();
     const L = (tab === 'jailed' || tab === 'tombstoned' ? X : N).filter((n) => (tab === 'all' || (tab === 'auth' ? n.authorized : n.role === tab)) && (!q || (n.host || '').toLowerCase().includes(q) || String(n.id) === q.replace('#', '') || n.address.includes(q)))
-      .sort((a, b) => (OURS[b.host] ? 1 : 0) - (OURS[a.host] ? 1 : 0) || (a.role === b.role ? 0 : a.role === 'governor' ? -1 : 1) || (a.id ?? 1e9) - (b.id ?? 1e9));
+      .sort((a, b) => (a.id ?? 1e9) - (b.id ?? 1e9));
     $('#nlist').innerHTML = card((q ? `<div class="pad small muted">${fmt(L.length)} of ${fmt(cnt[tab])} match “${esc(q)}”</div>` : '') + (L.length ? `<div class="tw"><table class="t ntab"><thead><tr><th scope="col" style="width:7%">ID</th><th scope="col" style="width:41%">Node</th><th scope="col" style="width:14%">Role · queue</th><th scope="col" style="width:10%">Put forward</th><th scope="col" style="width:14%" class="r">Registered</th><th scope="col" style="width:14%" class="r">Governor / jail</th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>`
       : '<div class="pad muted">No node matches.</div>'));
   };
