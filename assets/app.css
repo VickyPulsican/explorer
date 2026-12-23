@@ -737,3 +737,10 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .utools .row{flex-wrap:wrap;gap:10px}
 .ucompact .upct{grid-row:1;grid-column:3;display:flex;flex-direction:column;align-items:flex-end}.ucompact .upct small{white-space:nowrap}
 .ucompact .urow .sigstrip{grid-row:2}
+/* perf: rows render many strips — keep them static and cheap */
+.urow{contain:layout paint style;content-visibility:auto;contain-intrinsic-size:auto 84px}
+.ucompact .urow{contain-intrinsic-size:auto 120px}
+.urow .sigstrip::after{content:none;animation:none}
+.urow .sigstrip .sb{-webkit-box-reflect:none;box-shadow:none;transition:none;animation:none}
+.urow .sigstrip .sb:hover{transform:none}
+.urow:hover{transform:none}

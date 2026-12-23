@@ -54,7 +54,7 @@ export async function viewUptime(ctx) {
     for (const el of $('#ugrid').children) {
       const a = st.get(el.dataset.h); if (!a) continue;
       const bars = el.querySelector('.sigstrip').children;
-      a.forEach((x, i) => { bars[i].className = 'sb ' + (x || 'wait'); if (x) { col[i][1]++; if (x !== 'm') col[i][0]++; } });
+      a.forEach((x, i) => { const k = 'sb ' + (x || 'wait'); if (bars[i].className !== k) bars[i].className = k; if (x) { col[i][1]++; if (x !== 'm') col[i][0]++; } });
       const seen = a.filter(Boolean).length, miss = a.filter((x) => x === 'm').length;
       if (!seen) continue;
       const pctv = ((seen - miss) / seen) * 100;
@@ -70,7 +70,7 @@ export async function viewUptime(ctx) {
     col.forEach(([ok, n], i) => {
       if (!n) { sky[i].className = 'sb wait'; sky[i].style.height = ''; return; }
       const f = ok / n;
-      sky[i].className = 'sb ' + (f === 1 ? 's' : f >= 0.9 ? 'p' : 'm');
+      const k = 'sb ' + (f === 1 ? 's' : f >= 0.9 ? 'p' : 'm'); if (sky[i].className !== k) sky[i].className = k;
       sky[i].style.height = (35 + 65 * Math.max(0, (f - 0.6) / 0.4)).toFixed(0) + '%';
       sky[i].title = `${fmt(heights[i] ?? 0)} · ${ok}/${n} signed`;
     });
@@ -85,9 +85,12 @@ export async function viewUptime(ctx) {
     if (heights.length) { $('#ulive').textContent = '#' + fmt(heights[heights.length - 1]); $('#uold').textContent = '#' + fmt(heights[0]); $('#unew').textContent = 'newest'; }
     if (only === 'miss') applyFilter();
   };
+  // each block is needed twice (as h and as h+1): fetch it once
+  const bc = new Map();
+  const blk = (h) => { if (!bc.has(h)) { bc.set(h, block(c, h).catch((e) => { bc.delete(h); throw e; })); if (bc.size > 80) bc.delete(bc.keys().next().value); } return bc.get(h); };
   // signatures for height h are in block h+1's last_commit
   const read = async (h) => {
-    const [b, cur] = await Promise.all([block(c, h + 1), block(c, h)]);
+    const [b, cur] = await Promise.all([blk(h + 1), blk(h)]);
     const signed = new Set((b.last_commit?.signatures || []).filter((x) => x.validator_address && x.block_id_flag !== 'BLOCK_ID_FLAG_ABSENT').map((x) => b64hex(x.validator_address)));
     const prop = cur.header?.proposer_address ? b64hex(cur.header.proposer_address) : '';
     return { h, signed, prop };
@@ -100,9 +103,9 @@ export async function viewUptime(ctx) {
   let top;
   try { top = +(await latestBlock(c)).header.height - 1; } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); return; }
   const hs = Array.from({ length: N }, (_, i) => top - N + 1 + i);
-  for (let i = 0; i < hs.length; i += 10) {
+  for (let i = 0; i < hs.length; i += 17) {
     if (!ctx.current()) return;
-    const rs = await Promise.all(hs.slice(i, i + 10).map((h) => read(h).catch(() => ({ h, signed: null }))));
+    const rs = await Promise.all(hs.slice(i, i + 17).map((h) => read(h).catch(() => ({ h, signed: null }))));
     rs.forEach((r) => { if (r.signed) push(r); else { heights.push(r.h); for (const a of st.values()) { a.push(''); if (a.length > N) a.shift(); } } });
     draw();
   }
