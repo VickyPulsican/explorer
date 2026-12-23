@@ -92,6 +92,7 @@ export async function rbNode(ctx, a) {
         <div class="kvs">
           <div class="kv"><span>Withdrawable now</span><b>${rb(n.withdrawable)} RBNT</b></div>
           <div class="kv"><span>Queued withdrawal</span><b>${BigInt(n.pending_withdrawal || '0') > 0n ? `${rb(n.pending_withdrawal)} RBNT · ${unlockIn ? `claimable in ${unlockIn} d` : '<span class="ok">claimable now</span>'}` : 'None'}</b></div>
+          ${BigInt(n.owed || '0') > 0n ? `<div class="kv"><span>Credited payment to collect</span><b class="ok">${rb(n.owed)} RBNT · use “Collect credited payment”</b></div>` : ''}
           <div class="kv"><span>Counted for rewards</span><b>${rb(n.min_stake, 0)} – ${rb(n.max_stake, 0)} RBNT</b></div>
           <div class="kv"><span>Withdraws to</span><b class="m">${n.withdraw_address === '0x13358157f9405af7e0667f161b65485262796c1a' ? 'Redbelly withdraw contract' : sh(n.withdraw_address)}</b></div>
         </div>

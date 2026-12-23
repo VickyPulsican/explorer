@@ -809,3 +809,25 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .warnt{color:var(--warn)}
 .tcount{font-size:11px;opacity:.7;margin-left:4px;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--chip) 70%,transparent)}
 .qpos{display:block;font-size:10.5px;color:var(--muted);margin-top:3px}.qpos.in{color:#2dd4bf}
+/* ===== premium activity chart ===== */
+.akpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+.akpi div{padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--chip) 38%,transparent);border:1px solid var(--line2)}
+.akpi small{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.akpi b{display:block;font-size:22px;font-weight:700;letter-spacing:-.02em;margin:4px 0 2px}.akpi span{font-size:11.5px;color:var(--muted)}
+.achart{--c:#2dd4bf;position:relative;height:240px;padding-left:46px;border-radius:16px;
+  background:radial-gradient(80% 120% at 50% 120%,color-mix(in srgb,var(--c) 10%,transparent),transparent 60%),linear-gradient(180deg,#0b0d0f,#111417);border:1px solid var(--line2);padding-top:14px;padding-right:12px}
+[data-theme=light] .achart{background:linear-gradient(180deg,#fbfcfc,#f1f4f3)}
+.aaxis{position:absolute;left:0;top:14px;bottom:0;width:42px}.aaxis span{position:absolute;right:6px;transform:translateY(50%);font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.aplot{position:relative;height:100%;cursor:crosshair}.aplot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--c) 60%,transparent))}
+.aplot .gl{position:absolute;left:0;right:0;height:1px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.07) 0 4px,transparent 4px 8px)}
+.aplot .cols{position:absolute;inset:0;display:flex;align-items:flex-end;gap:4px;padding:0 2px}
+.aplot .cols b{flex:1;border-radius:5px 5px 1px 1px;opacity:.55;transition:opacity .15s,filter .15s,height .5s cubic-bezier(.2,.9,.2,1);
+  background:linear-gradient(90deg,rgba(0,0,0,.35),rgba(255,255,255,.22) 35%,rgba(255,255,255,.04) 60%,rgba(0,0,0,.35)),linear-gradient(180deg,color-mix(in srgb,var(--c) 90%,#fff),color-mix(in srgb,var(--c) 30%,transparent))}
+.aplot .cols b.now{opacity:.35;background-image:linear-gradient(90deg,rgba(0,0,0,.35),rgba(255,255,255,.22) 35%,rgba(0,0,0,.35)),repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 70%,transparent) 0 4px,transparent 4px 8px)}
+.aplot .cols b.hot{opacity:1;filter:brightness(1.25);box-shadow:0 0 16px -2px var(--c)}
+.avgl{position:absolute;left:0;right:0;border-top:1px dashed color-mix(in srgb,#fbbf24 80%,transparent);pointer-events:none}
+.avgl em{position:absolute;right:0;top:-18px;font-style:normal;font-size:10.5px;font-weight:600;color:#fbbf24;background:color-mix(in srgb,#000 50%,transparent);padding:1px 6px;border-radius:6px}
+.atip{position:absolute;top:10px;width:140px;padding:10px 12px;border-radius:12px;pointer-events:none;z-index:3;margin-left:46px;
+  background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(8px);border:1px solid var(--line);box-shadow:0 14px 30px -14px rgba(0,0,0,.8)}
+.atip small{display:block;font-size:11px;color:var(--muted)}.atip b{display:block;font-size:20px;font-weight:700}.atip span{font-size:11px;color:var(--muted)}.atip em{display:block;font-style:normal;font-size:11px;margin-top:4px}
+.axl{display:flex;gap:4px;padding:6px 14px 0 48px}.axl span{flex:1;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:visible}
+@media (max-width:800px){.akpi{grid-template-columns:repeat(2,1fr)}}

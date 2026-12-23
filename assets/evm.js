@@ -307,11 +307,40 @@ async function activity(ctx) {
   $('#daily').innerHTML = card(`<div class="sect row sb"><div><h2>Network activity</h2><span class="muted small">last ${d.length} days, UTC${okRate != null ? ` · <b class="ok">${okRate.toFixed(1)}%</b> of transactions succeeded` : ''}</span></div>
     <div class="tabs" role="tablist">${S.map(([k, l], i) => `<button type="button" role="tab" aria-selected="${!i}" data-ak="${k}">${l}</button>`).join('')}</div></div>
     <div class="pad"><div class="achips">${S.map(([k, l, col]) => `<span style="--c:${col}"><b>${fmt(Math.round(sum(k)))}</b>${l.toLowerCase()} in ${d.length} days</span>`).join('')}</div>
-    <div class="dbars abars" id="abars"></div><div class="row sb small muted"><span>${d[0].day}</span><span>${d[d.length - 1].day}</span></div></div>`);
+    <div class="akpi" id="akpi"></div>
+    <div class="achart" id="achart"><div class="aaxis" id="aaxis"></div><div class="aplot" id="aplot"></div><div class="atip" id="atip" hidden></div></div>
+    <div class="axl" id="axl"></div></div>`);
+  const lbl = (day) => new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const nice = (m) => { const p = 10 ** Math.floor(Math.log10(Math.max(1, m))), f = m / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
   const draw = (k) => {
-    const col = S.find((x) => x[0] === k)[2], max = Math.max(1, ...d.map((x) => x[k] || 0));
-    $('#abars').style.setProperty('--c', col);
-    $('#abars').innerHTML = d.map((x) => `<span title="${x.day}: ${fmt(Math.round(x[k] || 0))}" style="height:${Math.max(2, ((x[k] || 0) / max) * 100)}%"><i>${x[k] ? fmt(Math.round(x[k])) : ''}</i></span>`).join('');
+    const [, name, col] = S.find((x) => x[0] === k), v = d.map((x) => x[k] || 0);
+    const top = nice(Math.max(...v) * 1.08), full = v.slice(0, -1), avg = full.length ? full.reduce((t, x) => t + x, 0) / full.length : 0;
+    const peak = Math.max(...v), pi = v.indexOf(peak), last7 = v.slice(-8, -1).reduce((t, x) => t + x, 0), prev7 = v.slice(-15, -8).reduce((t, x) => t + x, 0);
+    const chg = prev7 ? ((last7 - prev7) / prev7) * 100 : null;
+    const r = (x) => fmt(Math.round(x));
+    $('#achart').style.setProperty('--c', col);
+    $('#akpi').innerHTML = [['Today so far', r(v[v.length - 1]), 'UTC day, still running'], ['Daily average', r(avg), `last ${full.length} full days`],
+      ['Busiest day', r(peak), lbl(d[pi].day)], ['Last 7 days', r(last7), chg == null ? '&nbsp;' : `<span class="${chg >= 0 ? 'ok' : 'bad'}">${chg >= 0 ? '▲' : '▼'} ${Math.abs(chg).toFixed(1)}%</span> vs the 7 before`]]
+      .map(([l, val, n]) => `<div><small>${l}</small><b style="color:${col}">${val}</b><span>${n}</span></div>`).join('');
+    $('#aaxis').innerHTML = [1, 0.75, 0.5, 0.25, 0].map((f) => `<span style="bottom:${f * 100}%">${top * f >= 1000 ? fmt(top * f / 1000, top * f % 1000 ? 1 : 0) + 'k' : fmt(top * f)}</span>`).join('');
+    const n = v.length, pts = v.map((x, i) => `${((i + 0.5) / n) * 100},${100 - (x / top) * 100}`).join(' ');
+    $('#aplot').innerHTML = `${[0.25, 0.5, 0.75, 1].map((f) => `<i class="gl" style="bottom:${f * 100}%"></i>`).join('')}
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="agr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+        <polygon points="${((0.5) / n) * 100},100 ${pts} ${((n - 0.5) / n) * 100},100" fill="url(#agr)"/><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>
+      <div class="cols">${v.map((x, i) => `<b data-i="${i}" class="${i === n - 1 ? 'now' : ''}" style="height:${Math.max(1.5, (x / top) * 100)}%"></b>`).join('')}</div>
+      ${avg ? `<div class="avgl" style="bottom:${(avg / top) * 100}%"><em>avg ${r(avg)}</em></div>` : ''}`;
+    $('#axl').innerHTML = d.map((x, i) => `<span>${i % 5 === 0 || i === n - 1 ? lbl(x.day) : ''}</span>`).join('');
+    const tip = $('#atip');
+    $('#aplot').onmousemove = (e) => {
+      const bx = e.currentTarget.getBoundingClientRect(), i = Math.min(n - 1, Math.max(0, Math.floor(((e.clientX - bx.left) / bx.width) * n)));
+      e.currentTarget.querySelectorAll('.cols b').forEach((el, j) => el.classList.toggle('hot', j === i));
+      const dv = avg ? ((v[i] - avg) / avg) * 100 : 0;
+      tip.hidden = false;
+      tip.innerHTML = `<small>${lbl(d[i].day)}${i === n - 1 ? ' · today' : ''}</small><b style="color:${col}">${r(v[i])}</b><span>${name.toLowerCase()}</span>${avg ? `<em class="${dv >= 0 ? 'ok' : 'bad'}">${dv >= 0 ? '+' : ''}${dv.toFixed(0)}% vs avg</em>` : ''}`;
+      const x = ((i + 0.5) / n) * bx.width;
+      tip.style.left = Math.min(bx.width - 150, Math.max(0, x - 70)) + 'px';
+    };
+    $('#aplot').onmouseleave = () => { tip.hidden = true; $('#aplot').querySelectorAll('.cols b.hot').forEach((el) => el.classList.remove('hot')); };
   };
   ctx.main.querySelectorAll('[data-ak]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-ak]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(b.dataset.ak); });
   draw(S[0][0]);
