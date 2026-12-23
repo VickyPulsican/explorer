@@ -17,7 +17,7 @@ export async function rbNodes(ctx) {
   ctx.main.innerHTML = `<div class="head"><div><h1>Nodes</h1><p class="sub">Every registered ${esc(c.name)} node, read live from the network's own registry contract.</p></div></div>
     <div id="nsum" class="grid4">${card('<div class="pad muted">Loading the registry…</div>')}</div>
     <section class="card nfind"><div class="pad row sb"><div><b>Check a node</b><p class="small muted">Paste a node address, or type a hostname, to open its stake, rewards, vesting and readiness card.</p></div>
-      <form id="nf" class="rbform" autocomplete="off"><input id="ni" class="m" placeholder="0x… node address or hostname" spellcheck="false" aria-label="Node address or hostname"><button class="btn primary" type="submit">Open</button></form></div></section>
+      <form id="nf" class="rbform nfwrap" autocomplete="off"><input id="ni" class="m" placeholder="0x… node address or hostname" spellcheck="false" aria-label="Node address or hostname"><button class="btn primary" type="submit">Open</button></form></div></section>
     <div class="utools"><div class="tabs" role="tablist" id="ntabs"></div>
       <label class="filter"><span class="sr">Filter</span><input id="nq" type="search" placeholder="Filter by hostname or #ID" autocomplete="off"></label></div>
     <div id="nlist"></div>`;
@@ -60,6 +60,30 @@ export async function rbNodes(ctx) {
     tab = 'all'; ctx.main.querySelectorAll('[data-nt]').forEach((x) => x.setAttribute('aria-selected', x.dataset.nt === 'all'));
     $('#nq').value = v; draw(); $('#nlist').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  // suggestions under the box, like the main search
+  const box = document.createElement('div'); box.className = 'sugg nsugg'; box.hidden = true; $('#nf').appendChild(box);
+  let hits = [], sel = 0;
+  const show = () => {
+    const v = $('#ni').value.trim().toLowerCase().replace(/^#/, '');
+    if (!v) { box.hidden = true; return; }
+    hits = [...N, ...X].filter((n) => (n.host || '').toLowerCase().includes(v) || String(n.id) === v || n.address.startsWith(v))
+      .sort((a, b) => ((b.host || '').toLowerCase().startsWith(v) - (a.host || '').toLowerCase().startsWith(v)) || (a.id ?? 1e9) - (b.id ?? 1e9)).slice(0, 8);
+    sel = 0;
+    box.innerHTML = hits.length ? hits.map((n, i) => `<a class="sg${i === sel ? ' on' : ''}" data-i="${i}" href="#/${c.id}/node/${n.address}">${OURS[n.host] ? avatar(OURS[n.host], '', 'sm') : `<span class="ndot ${n.role}"></span>`}<span class="sg-t"><b>${esc(n.host)}</b>${OURS[n.host] ? ` <span class="you">${OURS[n.host]}</span>` : ''}</span><small>#${n.id} · ${n.role === 'governor' ? 'Governor' : n.role === 'jailed' ? 'Jailed' : 'Candidate'}</small></a>`).join('')
+      : '<div class="sg-h">No registered node matches</div>';
+    box.hidden = false;
+  };
+  const mark = () => box.querySelectorAll('.sg').forEach((a, i) => a.classList.toggle('on', i === sel));
+  $('#ni').addEventListener('input', show);
+  $('#ni').addEventListener('focus', show);
+  $('#ni').addEventListener('keydown', (e) => {
+    if (box.hidden || !hits.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % hits.length; mark(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel - 1 + hits.length) % hits.length; mark(); }
+    else if (e.key === 'Enter') { e.preventDefault(); location.hash = `#/${c.id}/node/${hits[sel].address}`; }
+    else if (e.key === 'Escape') box.hidden = true;
+  });
+  document.addEventListener('click', (e) => { if (!$('#nf')?.contains(e.target)) box.hidden = true; });
   draw();
 }
 
