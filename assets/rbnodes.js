@@ -91,7 +91,7 @@ export async function rbNode(ctx, a) {
     <div class="grid2 ngrid">
       ${card(`<div class="sect"><h2>Stake & rewards</h2></div><div class="pad">
         <div class="nbig"><b>${rb(n.stake)}</b><span>RBNT staked</span></div>
-        ${rewards != null ? `<div class="nrew"><span>Rewards and own deposits on top of Redbelly's stake</span><b class="ok">+${rb(rewards.toString())} RBNT</b></div>` : ''}
+        ${rewards != null ? `<div class="nrew"><span>Rewards &amp; own deposits</span><b class="ok">+${rb(rewards.toString())} RBNT</b></div>` : ''}
         <div class="kvs">
           <div class="kv"><span>Withdrawable now</span><b>${rb(n.withdrawable)} RBNT</b></div>
           <div class="kv"><span>Queued withdrawal</span><b>${BigInt(n.pending_withdrawal || '0') > 0n ? `${rb(n.pending_withdrawal)} RBNT · ${unlockIn ? `claimable in ${unlockIn} d` : '<span class="ok">claimable now</span>'}` : 'None'}</b></div>
