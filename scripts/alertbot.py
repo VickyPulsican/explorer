@@ -342,7 +342,7 @@ def details(chain, st, a):
         if st.get("exp"):
             ms = st["exp"] - time.time() * 1000
             out.append(f"🧬 Bioauth:  {bar(ms)} <b>{left(st['exp'])}</b>\n⏰ Expires:  <b>{time.strftime('%d %b · %H:%M UTC', time.gmtime(st['exp'] / 1000))}</b>")
-        out.append(f"🛡 In set:  <b>{'yes' if st.get('in_set') else 'no'}</b>{' · ⚠️ disabled' if st.get('disabled') else ''}\n⛏ Blocks last hour:  <b>{st.get('blocks_1h') if st.get('blocks_1h') is not None else '—'}</b>")
+        out.append(f"🛡 In set:  <b>{'yes' if st.get('in_set') else 'no'}</b>{' · ⚠️ disabled' if st.get('disabled') else ''}\n⛏ Blocks last hour:  <b>{st.get('blocks_1h') if st.get('blocks_1h') is not None else '— (data being indexed)'}</b>")
         if st.get("cycle"):
             est = f" · est. <b>{num(st.get('est'), 1)}</b> HMND" if st.get("est") else ""
             out.append(f"📅 Cycle #{st['cycle']}:  <b>{st.get('pass') or 0}/42</b> epochs passed{est}")
@@ -439,7 +439,9 @@ def diff(chain, label, old, new):
             out.append(("⛔ Left the validator set", f"{name} is no longer in the set (bioauth expired or not bonded).\nScan again in the Humanode app."))
         if old and not o.get("in_set") and new.get("in_set"):
             out.append(("✅ Back in the set", f"{name} is back in the validator set."))
-        if new.get("in_set") and not new.get("disabled") and new.get("blocks_1h") == 0:
+        if new.get("blocks_1h") is None:  # explorer says the last hour is not fully indexed: no verdict, start counting again
+            keep["noblock"] = 0
+        elif new.get("in_set") and not new.get("disabled") and new.get("blocks_1h") == 0:
             keep["noblock"] = (o.get("noblock") or 0) + 1
             if keep["noblock"] == 3 and not o.get("noblock_on"):
                 out.append(("⛏ No blocks produced", f"{name} has made <b>no blocks in the last hour</b> while in the set.\nCheck that the node is running and synced."))

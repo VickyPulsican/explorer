@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS acct(a TEXT, n INTEGER, i INTEGER, kind TEXT, PRIMARY
 CREATE TABLE IF NOT EXISTS names(a TEXT PRIMARY KEY, name TEXT, n INTEGER);
 CREATE TABLE IF NOT EXISTS tnames(a TEXT PRIMARY KEY, name TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, blocks INTEGER, signed INTEGER, transfers INTEGER);
+CREATE TABLE IF NOT EXISTS gaps(lo INTEGER, hi INTEGER, at INTEGER, why TEXT, PRIMARY KEY(lo, hi));
 CREATE TABLE IF NOT EXISTS sessvals(sess INTEGER, a TEXT, PRIMARY KEY(sess, a)) WITHOUT ROWID;
 """
 
@@ -418,6 +419,7 @@ class Indexer:
         except Exception as e:
             print(f"fix_sess: {e}", file=sys.stderr, flush=True)
         last_snap, last_log = 0, 0
+        self.meta("started", int(time.time()))  # block counts for the first hour after a start are not trusted
         print(f"start: finalized {fin}, indexing from {tip + 1}", flush=True)
         while not self.stop:
             t0 = time.time()
@@ -429,11 +431,21 @@ class Indexer:
                     try:
                         d = self.block(n)
                     except Exception as e:
-                        if "discarded" in str(e) or "unknown Block" in str(e):  # fell behind the pruning window
-                            print(f"block {n} state pruned, skipping to {fin - 50}", file=sys.stderr, flush=True)
-                            tip = fin - 50; self.meta("tip", tip); self.meta("gap_to", tip)
-                            continue
-                        raise
+                        if "discarded" in str(e) or "unknown Block" in str(e):  # fell behind the node's pruning window
+                            d = None
+                            if self.arc:  # read the same block from the archive node instead: no gap at all
+                                try:
+                                    d = self.block(n, s=self.arc)
+                                except Exception as e2:
+                                    print(f"block {n} not on the archive either: {e2}", file=sys.stderr, flush=True)
+                            if d is None:
+                                to = fin - 50
+                                print(f"block {n} state pruned, skipping to {to} (gap {n}..{to} recorded)", file=sys.stderr, flush=True)
+                                self.db.execute("INSERT OR REPLACE INTO gaps VALUES(?,?,?,?)", (n, to, int(time.time()), "state pruned"))
+                                tip = to; self.meta("tip", tip); self.meta("gap_to", tip)
+                                continue
+                        else:
+                            raise
                     self.store(d); tip = n; self.meta("tip", tip)
                     if fin - tip > 1:
                         time.sleep(a.pace)
@@ -603,14 +615,27 @@ def route(S, db, p, q):
         return 200, {"tag": NAME_TAG, "names": dict(db.execute("SELECT a, name FROM names").fetchall()),
                      "telemetry": dict(db.execute("SELECT a, name FROM tnames").fetchall())}, 60
     if p == ["validators"]:
-        sess_from = int(meta.get("tip", 0)) - 600  # ~1 hour of blocks
+        tip, head = int(meta.get("tip", 0)), int(meta.get("head", 0))
+        sess_from = tip - 600  # ~1 hour of blocks
         cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks WHERE n>? GROUP BY author", (sess_from,)).fetchall())
         last = dict(db.execute("SELECT author, MAX(n) FROM blocks GROUP BY author").fetchall())
+        # Is the last hour fully indexed? If not, "0 blocks" means "we don't know", never "the node made none".
+        have = db.execute("SELECT COUNT(*) FROM blocks WHERE n>? AND n<=?", (sess_from, tip)).fetchone()[0]
+        try:
+            gap = db.execute("SELECT lo, hi FROM gaps WHERE hi>? AND lo<=? LIMIT 1", (sess_from, tip)).fetchone()
+        except sqlite3.OperationalError:  # older database without the gaps table
+            gap = None
+        why = ("indexer started less than an hour ago" if time.time() - int(meta.get("started", 0)) < 3600 else
+               f"blocks {gap[0]}..{gap[1]} were not indexed" if gap else
+               f"indexer is {head - tip} blocks behind" if head - tip > 20 else
+               f"only {have} of 600 blocks indexed" if have < 590 else
+               "node not seen for 5 min" if time.time() - int(meta.get("head_seen") or 0) > 300 else None)
         vs = snap.get("validators", [])
         for v in vs:
-            v["blocks_1h"] = cnt.get(v["address"], 0)
+            v["blocks_1h"] = cnt.get(v["address"], 0) if not why else None
             v["last_block"] = last.get(v["address"])
-        return 200, {"at": snap.get("at"), "session": snap.get("session"), "epoch": snap.get("epoch"), "validators": vs}, 20
+        return 200, {"at": snap.get("at"), "session": snap.get("session"), "epoch": snap.get("epoch"), "validators": vs,
+                     "blocks_1h_complete": not why, "blocks_1h_note": why}, 20
     if p == ["blocks"]:
         before = int(q.get("before", 1 << 62))
         extra = "AND signed>0" if q.get("nonempty") else ""
