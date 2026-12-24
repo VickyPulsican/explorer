@@ -7,6 +7,7 @@ and reads the live validator set / bioauth every minute. Needs `substrate-interf
   index   follow finalized blocks; store blocks, signed extrinsics, transfers, account index,
           and a validator snapshot (session validators, bioauth expiry, blocks authored, heartbeats)
   serve   JSON API on 127.0.0.1 (Apache with TLS in front)
+  rich    walk all accounts once (cron, every 6 h): top holders + supply split -> RICH_FILE
 
 Load: one block (+ its events) every ~6 s and a few storage reads a minute. Run with nice/ionice
 and a CPU quota (substrate-indexer@.service). The node is never restarted or reconfigured.
@@ -527,6 +528,61 @@ def evm_link(S, a):
     return {"address": h, "balance": evm_balance(S, h)}
 
 
+CRX = "https://validator.crxanode.com/api/cycle/{}"  # community rewards tracker for Humanode cycles (credited on the page)
+
+
+def crx_cycle(S, n):
+    """one Humanode reward cycle from crxanode, trimmed; finished cycles are cached for a day"""
+    import urllib.request
+    def get():
+        req = urllib.request.Request(CRX.format(n), headers={"User-Agent": "vp-explorer"})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return json.load(r)
+    d = S.cached(("crx", n), 600, get)
+    if not d:
+        return None
+    vs = [{"address": v.get("address"), "eligible": bool(v.get("eligible")), "pass": v.get("passCount"), "fail": v.get("failCount"),
+           "reward": v.get("rewardHmnd"), "estimate": v.get("estimatedRewardHmnd")} for v in d.get("validators", [])]
+    cyc = [{"n": c.get("phraseNumber"), "ongoing": bool(c.get("isOngoing")), "paid": bool(c.get("paid")), "pending": bool(c.get("pending")),
+            "approvals": c.get("pendingApprovalsCount"), "threshold": c.get("pendingThreshold"), "per_validator": c.get("pendingRewardHmnd"),
+            "start": c.get("startTime") or c.get("start"), "end": c.get("endTime") or c.get("end")} for c in d.get("allCycles", [])]
+    return {"cycle": n, "price_usd": d.get("hmndPriceUsd"), "validators": vs, "cycles": cyc}
+
+
+RICH = os.environ.get("RICH_FILE", "/data/evm-indexer/humanode-rich.json")
+
+
+def richlist(ws, out, top=200):
+    """walk System.Account once (run from cron every few hours): top holders + supply split"""
+    from substrateinterface import SubstrateInterface
+    s = SubstrateInterface(url=ws)
+    tot = {"free": 0, "reserved": 0, "frozen": 0}
+    acc = []
+    holders = 0
+    for k, v in s.query_map("System", "Account", page_size=500, max_results=10 ** 7):
+        d = (v.value or {}).get("data", {})
+        free, res = int(d.get("free", 0)), int(d.get("reserved", 0))
+        fr = int(d.get("frozen", max(int(d.get("misc_frozen", 0)), int(d.get("fee_frozen", 0)))))
+        tot["free"] += free; tot["reserved"] += res; tot["frozen"] += min(fr, free)
+        if free + res > 0:
+            holders += 1
+        acc.append((free + res, k.value, free, res, min(fr, free)))
+        if len(acc) > top * 4:
+            acc.sort(reverse=True); del acc[top:]
+        time.sleep(0.002)
+    acc.sort(reverse=True)
+    issuance = int(s.query("Balances", "TotalIssuance").value)
+    res = {"at": int(time.time()), "issuance": str(issuance), "holders": holders,
+           "free": str(tot["free"]), "reserved": str(tot["reserved"]), "frozen": str(tot["frozen"]),
+           "transferable": str(tot["free"] - tot["frozen"]),
+           "top": [{"address": a, "total": str(t), "free": str(f), "reserved": str(r), "frozen": str(z)} for t, a, f, r, z in acc[:top]]}
+    tmp = out + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(res, fh)
+    os.replace(tmp, out)
+    print(f"richlist: {holders} holders, top {len(res['top'])}", flush=True)
+
+
 def route(S, db, p, q):
     meta = dict(db.execute("SELECT k, v FROM meta").fetchall())
     snap = json.loads(meta.get("snapshot") or "{}")
@@ -638,6 +694,42 @@ def route(S, db, p, q):
             e["set_size"] = size.get(e["sess"])
             e["complete"] = e["sess"] < cur
         return 200, {"epochs": eps, "validators": vrows}, 60
+    if p == ["rewards"]:
+        n = q.get("cycle")
+        if n is None:
+            first = crx_cycle(S, 145)
+            if not first:
+                return 502, {"error": "rewards tracker not reachable"}, 30
+            live = [c for c in first["cycles"] if c["n"] is not None]
+            n = max((c["n"] for c in live if not c["ongoing"]), default=145)
+            if n != 145:
+                first = crx_cycle(S, n)
+            return 200, first, 300
+        d = crx_cycle(S, int(n))
+        return (200, d, 300) if d else (502, {"error": "rewards tracker not reachable"}, 30)
+    if p == ["sethistory"]:
+        cur = db.execute("SELECT MAX(sess) FROM sessvals").fetchone()[0]
+        if cur is None:
+            return 200, {"events": []}, 60
+        lo = cur - lim(q, 42, 200)
+        sets = defaultdict(set)
+        for se, a in db.execute("SELECT sess, a FROM sessvals WHERE sess>=?", (lo,)):
+            sets[se].add(a)
+        start = dict(db.execute("SELECT sess, MIN(ts) FROM blocks WHERE sess>=? GROUP BY sess", (lo,)).fetchall())
+        ses = sorted(sets)
+        ev = []
+        for prev, se in zip(ses, ses[1:]):
+            j, l = sorted(sets[se] - sets[prev]), sorted(sets[prev] - sets[se])
+            ev.append({"sess": se, "ts": start.get(se), "size": len(sets[se]), "joined": j, "left": l})
+        return 200, {"events": ev[::-1], "sessions": len(ses)}, 120
+    if p == ["rich"]:
+        try:
+            with open(RICH) as fh:
+                d = json.load(fh)
+        except Exception:
+            return 503, {"error": "rich list not built yet"}, 60
+        d["top"] = d["top"][:lim(q, 100, 200)]
+        return 200, d, 600
     if p == ["daily"]:
         r = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT ?", (lim(q, 30, 365),))
         return 200, {"days": rows(r)[::-1]}, 300
@@ -727,7 +819,7 @@ class Server(ThreadingHTTPServer):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["index", "serve", "once"])
+    ap.add_argument("cmd", choices=["index", "serve", "once", "rich"])
     ap.add_argument("--ws", default="ws://127.0.0.1:9944")
     ap.add_argument("--db", default="/data/evm-indexer/humanode.db")
     ap.add_argument("--interval", type=float, default=6)
@@ -762,6 +854,8 @@ def main():
               "| heartbeat true", sum(1 for v in vs if v["heartbeat"]), "| disabled", sum(1 for v in vs if v["disabled"]))
         print("digest logs of latest block:", str(ix.s.get_block(block_hash=ix.s.get_block_hash(n))["header"].get("digest"))[:300])
         return
+    if a.cmd == "rich":
+        return richlist(a.ws, RICH)
     if a.cmd == "index":
         ix = Indexer(a)
         signal.signal(signal.SIGTERM, lambda *_: setattr(ix, "stop", True))

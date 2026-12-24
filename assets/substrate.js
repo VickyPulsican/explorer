@@ -147,8 +147,99 @@ export async function subValidators(ctx) {
     const [v, s] = await Promise.all([idx(c, '/v1/validators'), status(c)]);
     $('#vl').innerHTML = bioCard(c) + card(`<div class="pad row sb small muted"><span>${fmt(v.validators.length)} validators</span>${csvBtn(c.id + '-validators')}</div>` + valTable(c, v.validators, s.tip)) + `<p class="sub">Session ${fmt(v.session)} · epoch ${fmt(v.epoch)} · read ${ago(ts(v.at))}. "Fixed set" validators are part of the network's fixed validator set and need no bioauth.</p>`;
     bioWire(c, v.validators);
+    $('#vl').insertAdjacentHTML('beforeend', `<div id="vx"></div>`);
+    vExtras(ctx, v.validators);
   } catch (e) { $('#vl').innerHTML = errBox(e); }
 }
+
+/* ---------- validators page: bioauth leaderboard + set history ---------- */
+function vExtras(ctx, vs) {
+  const c = ctx.chain, el = $('#vx');
+  el.innerHTML = card(`<div class="sect row sb"><h2>More about the set</h2><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-vx="lb">Bioauth leaderboard</button><button type="button" role="tab" aria-selected="false" data-vx="sh">Set history</button></div></div><div id="vxb" class="pad"></div>`);
+  let all = false;
+  const lb = () => {
+    const L0 = vs.filter((v) => v.bioauth_expires).sort((a, b) => a.bioauth_expires - b.bioauth_expires), L = all ? L0 : L0.slice(0, 25);
+    const max = Math.max(...L.map((v) => v.bioauth_expires - Date.now()), 1);
+    $('#vxb').innerHTML = !L.length ? '<p class="muted">No bioauth data right now.</p>' : `<p class="small muted">Whose bioauth runs out first. Red: under a day, amber: under three days.</p>
+      <div class="lbd">${L.map((v, i) => { const ms = v.bioauth_expires - Date.now(), lvl = ms < 86400000 ? 'bad' : ms < 3 * 86400000 ? 'warn' : 'ok';
+        return `<div class="lbr ${lvl}"><span class="lbn">${i + 1}</span><span class="lbw">${named(c, v.address)}</span><span class="lbb"><i style="width:${Math.max(2, (ms / max) * 100)}%"></i></span><b>${left(v.bioauth_expires)}</b></div>`; }).join('')}</div>
+      ${L0.length > 25 ? `<div class="row" style="justify-content:center;margin-top:12px"><button type="button" class="btn sm" id="lball">${all ? 'Show the first 25' : `Show all ${fmt(L0.length)}`}</button></div>` : ''}`;
+    const b = $('#lball'); if (b) b.onclick = () => { all = !all; lb(); };
+  };
+  const sh2 = async () => {
+    $('#vxb').innerHTML = '<p class="muted">Loading…</p>';
+    let j; try { j = await idx(c, '/v1/sethistory?limit=42'); } catch (e) { $('#vxb').innerHTML = errBox(e); return; }
+    const E = (j.events || []).filter((e) => e.joined.length || e.left.length);
+    const sizes = (j.events || []).slice().reverse();
+    const mx = Math.max(...sizes.map((e) => e.size), 1), mn = Math.min(...sizes.map((e) => e.size), mx);
+    $('#vxb').innerHTML = `<p class="small muted">Who joined or left the validator set, epoch by epoch (~4 h each), last ${fmt(j.sessions || 0)} epochs.</p>
+      ${sizes.length ? `<div class="shsz">${sizes.map((e) => `<span title="epoch ${fmt(e.sess)} · ${e.size} validators" style="height:${20 + ((e.size - mn) / Math.max(1, mx - mn)) * 80}%"></span>`).join('')}</div><div class="row sb small muted"><span>set size ${fmt(mn)}–${fmt(mx)}</span><span>now ${fmt(sizes[sizes.length - 1].size)}</span></div>` : ''}
+      ${E.length ? `<div class="shl">${E.map((e) => `<div class="shr"><div class="shh"><b>Epoch ${fmt(e.sess)}</b><span class="muted small">${e.ts ? when(e.ts).replace('<br>', ' · ') : ''} · ${e.size} in set</span></div>
+        <div class="shc">${e.joined.map((a) => `<span class="shj">＋ ${named(c, a)}</span>`).join('')}${e.left.map((a) => `<span class="shx">－ ${named(c, a)}</span>`).join('')}</div></div>`).join('')}</div>` : '<p class="muted">No changes to the set in this window.</p>'}`;
+  };
+  el.querySelectorAll('[data-vx]').forEach((b) => b.onclick = () => { el.querySelectorAll('[data-vx]').forEach((x) => x.setAttribute('aria-selected', x === b)); (b.dataset.vx === 'lb' ? lb : sh2)(); });
+  lb();
+}
+
+/* ---------- rewards per cycle (data: crxanode community tracker) ---------- */
+export async function subRewards(ctx) {
+  const c = ctx.chain;
+  await loadNames(c);
+  ctx.main.innerHTML = `<div class="head"><div><h1>Rewards</h1><p class="sub">Each weekly cycle has 42 epochs. A validator that passes enough epochs is eligible and gets an equal share; payouts are sent by a multisig after the cycle ends.</p></div></div>
+    <div id="rwc"></div><div id="rw">${card('<div class="pad muted">Loading…</div>')}</div>
+    <p class="sub">Cycle data from the community tracker <a href="https://validator.crxanode.com/" target="_blank" rel="noopener">crxanode ↗</a>, read through our API. Estimates are theirs until a cycle is paid.</p>`;
+  const show = async (n) => {
+    let d; try { d = await idx(c, n == null ? '/v1/rewards' : `/v1/rewards?cycle=${n}`); } catch (e) { $('#rw').innerHTML = errBox(e); return; }
+    if (!ctx.current()) return;
+    const cy = (d.cycles || []).filter((x) => x.n != null).sort((a, b) => b.n - a.n), me = cy.find((x) => x.n === d.cycle) || {};
+    $('#rwc').innerHTML = `<div class="rwchips">${cy.slice(0, 10).map((x) => `<button type="button" class="rwchip ${x.n === d.cycle ? 'on' : ''} ${x.ongoing ? 'live' : x.paid ? 'paid' : x.pending ? 'pend' : ''}" data-cy="${x.n}">#${x.n}<small>${x.ongoing ? 'running' : x.paid ? 'paid' : x.pending ? 'multisig' : 'unpaid'}</small></button>`).join('')}</div>`;
+    $('#rwc').querySelectorAll('[data-cy]').forEach((b) => b.onclick = () => show(+b.dataset.cy));
+    const V = d.validators || [], el = V.filter((v) => v.eligible), px = d.price_usd;
+    const amt = (v) => v.reward ?? v.estimate ?? null, rs = el.map(amt).filter((x) => x != null).sort((a, b) => a - b);
+    const per = me.per_validator ?? (rs.length ? rs[Math.floor(rs.length / 2)] : null), total = rs.reduce((t, x) => t + x, 0);
+    const st = me.ongoing ? ['live', 'Running', 'epochs still being counted'] : me.paid ? ['ok', 'Paid', 'rewards sent'] : me.pending ? ['warn', `Multisig ${me.approvals ?? '?'}/${me.threshold ?? '?'}`, 'payout waiting for signatures'] : ['bad', 'Not paid yet', 'cycle finished, payout not started'];
+    const usd = (x) => px && x != null ? `≈ $${(x * px).toFixed(x * px < 100 ? 2 : 0)}` : '&nbsp;';
+    const f1 = (x) => x == null ? '—' : fmt(Math.round(x * 10) / 10);
+    const rows = V.slice().sort((a, b) => (b.eligible - a.eligible) || ((amt(b) || 0) - (amt(a) || 0)) || ((b.pass || 0) - (a.pass || 0)));
+    $('#rw').innerHTML = `<div class="grid4 rwk">
+        ${stat(`Cycle #${d.cycle}`, `${st[1]}`, `${st[2]}`).replace('card stat', 'card stat rwst ${st[0]}')}
+        ${stat(`Per eligible validator`, `${f1(per)} <em>${esc(c.symbol)}</em>`, `${usd(per)}`)}
+        ${stat(`Eligible`, `${fmt(el.length)} <em>of ${fmt(V.length)}</em>`, `passed enough of the 42 epochs`)}
+        ${stat(`${me.paid ? 'Total paid' : 'Total (estimate)'}`, `${f1(total)} <em>${esc(c.symbol)}</em>`, `${usd(total)}`)}</div>
+      ${card(`<div class="pad row sb small muted"><input id="rwf" class="ufind" type="search" placeholder="Filter by name or address" aria-label="Filter validators"><span class="row hbtns">${fmt(V.length)} validators ${csvBtn(`${c.id}-rewards-cycle-${d.cycle}`)}</span></div>
+      <div class="tw"><table class="t"><thead><tr><th scope="col" style="width:5%">#</th><th scope="col" style="width:33%">Validator</th><th scope="col" style="width:26%">Epochs passed</th><th scope="col" style="width:12%" class="r">Eligible</th><th scope="col" style="width:24%" class="r">${me.paid ? 'Reward' : 'Reward (estimate)'}</th></tr></thead><tbody>
+      ${rows.map((v, i) => `<tr><td class="muted">${i + 1}</td><td>${named(c, v.address)}</td><td><div class="rwp"><i><u style="width:${((v.pass || 0) / 42) * 100}%"></u></i><span>${v.pass ?? '—'}/42</span></div></td>
+        <td class="r">${v.eligible ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'}</td><td class="r m">${amt(v) != null && v.eligible ? `${f1(amt(v))} <span class="muted small">${esc(c.symbol)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div>`)}`;
+    $('#rwf').oninput = (e) => { const q = e.target.value.trim().toLowerCase(); $('#rw').querySelectorAll('tbody tr').forEach((tr) => { const a = tr.querySelector('a'); tr.hidden = !!q && !((tr.cells[1].textContent + ' ' + (a?.title || '')).toLowerCase().includes(q)); }); };
+  };
+  await show(null);
+}
+
+/* ---------- top accounts + supply ---------- */
+export async function subAccounts(ctx) {
+  const c = ctx.chain;
+  await loadNames(c);
+  ctx.main.innerHTML = `<div class="head"><div><h1>Top accounts</h1><p class="sub">The largest ${esc(c.name)} balances and how the supply is split. Rebuilt from chain state every few hours.</p></div></div><div id="ta">${card('<div class="pad muted">Loading…</div>')}</div>`;
+  let d; try { d = await idx(c, '/v1/rich?limit=100'); } catch (e) { $('#ta').innerHTML = errBox(e); return; }
+  if (!ctx.current()) return;
+  const N = (x) => Number(BigInt(x || 0) / 10n ** BigInt(Math.max(0, c.decimals - 4))) / 1e4;
+  const iss = N(d.issuance), tr = N(d.transferable), rs = N(d.reserved), fz = N(d.frozen), sh0 = (x) => iss ? (x / iss) * 100 : 0;
+  const big = (x) => x >= 1e9 ? (x / 1e9).toFixed(2) + 'B' : x >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : fmt(Math.round(x));
+  const top10 = d.top.slice(0, 10).reduce((t, a) => t + N(a.total), 0);
+  $('#ta').innerHTML = `<div class="grid4">
+      ${stat(`Total supply`, `${big(iss)} <em>${esc(c.symbol)}</em>`, `Balances.TotalIssuance`)}
+      ${stat(`Transferable`, `${big(tr)}`, `${sh0(tr).toFixed(1)}% of supply`)}
+      ${stat(`Locked`, `${big(rs + fz)}`, `${sh0(rs + fz).toFixed(1)}% · reserved + frozen`)}
+      ${stat(`Holders`, `${fmt(d.holders)}`, `top 10 hold ${sh0(top10).toFixed(1)}%`)}</div>
+    ${card(`<div class="pad"><div class="splitbar big"><span style="flex:${tr};--c:#2dd4bf" title="Transferable"></span><span style="flex:${fz};--c:#60a5fa" title="Frozen"></span><span style="flex:${rs};--c:#a78bfa" title="Reserved"></span></div>
+      <div class="row small muted tasplit"><span><i style="--c:#2dd4bf"></i>Transferable ${sh0(tr).toFixed(1)}%</span><span><i style="--c:#60a5fa"></i>Frozen (locks, vesting) ${sh0(fz).toFixed(1)}%</span><span><i style="--c:#a78bfa"></i>Reserved (bonds, deposits) ${sh0(rs).toFixed(1)}%</span><span>updated ${ago(ts(d.at))}</span></div></div>`)}
+    ${card(`<div class="pad row sb small muted"><span>Top ${d.top.length} accounts</span>${csvBtn(c.id + '-top-accounts')}</div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:6%">#</th><th scope="col" style="width:34%">Account</th><th scope="col" style="width:20%" class="r">Balance</th><th scope="col" style="width:14%" class="r">Share</th><th scope="col" style="width:26%" class="r">Transferable / locked</th></tr></thead><tbody>
+      ${d.top.map((a, i) => { const t = N(a.total), lk = N(a.reserved) + N(a.frozen), p = sh0(t);
+        return `<tr><td class="muted">${i + 1}</td><td>${named(c, a.address)}</td><td class="r m">${fmt(Math.round(t))} <span class="muted small">${esc(c.symbol)}</span></td>
+        <td class="r"><div class="tashare"><i style="width:${Math.min(100, (p / sh0(N(d.top[0].total))) * 100)}%"></i><span>${p < 0.01 ? '<0.01' : p.toFixed(2)}%</span></div></td>
+        <td class="r small"><span class="ok">${fmt(Math.round(t - lk))}</span> <span class="muted">/</span> <span class="muted">${fmt(Math.round(lk))}</span></td></tr>`; }).join('')}</tbody></table></div>`)}`;
+}
+
 
 export async function subBlocks(ctx) {
   const c = ctx.chain;

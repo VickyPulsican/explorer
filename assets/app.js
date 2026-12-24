@@ -17,7 +17,7 @@ import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens,
 import { rbNodes, rbNode } from './rbnodes.js';
 import { gl1Extras } from './gl1extra.js';
 import { encode as b32, hexToBytes } from './bech32.js';
-import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm, subFind } from './substrate.js';
+import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm, subFind, subRewards, subAccounts } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
@@ -32,13 +32,15 @@ const PAGES = [
   ['upgrades', 'Upgrade board', 'M12 19V5M5 12l7-7 7 7'],
   ['tokens', 'Tokens', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9h6M12 9v7'],
   ['nodes', 'Nodes', 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01'],
+  ['rewards', 'Rewards', 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'],
+  ['accounts', 'Top accounts', 'M3 3v18h18M7 15l4-4 3 3 5-6'],
   ['endpoints', 'Endpoints', 'M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v.01'],
 ];
 
 // EVM chains have their own, shorter menu
 const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'nodes', 'endpoints'];
-const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'uptime', 'endpoints'];
-const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k) && (k !== 'nodes' || c.nodes)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => k !== 'tokens' && k !== 'nodes');
+const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'uptime', 'rewards', 'accounts', 'endpoints'];
+const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k) && (k !== 'nodes' || c.nodes)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => !['tokens', 'nodes', 'rewards', 'accounts'].includes(k));
 const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate';
 let route = { chain: CHAINS[0], page: 'overview' };
 
@@ -351,7 +353,7 @@ function go() {
     if (r.sub === 'tx') return subExtrinsic(ctx, r.arg);
     if (r.sub === 'account' || r.sub === 'validator') return subAccount(ctx, r.arg);
     if (r.sub === 'evm') return subEvm(ctx, r.arg);
-    return ({ overview: () => withWatch(ctx, subOverview(ctx, badge(r.chain, 'xl'))), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), uptime: () => subUptime(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+    return ({ overview: () => withWatch(ctx, subOverview(ctx, badge(r.chain, 'xl'))), blocks: () => subBlocks(ctx), txs: () => subActivity(ctx), validators: () => subValidators(ctx), uptime: () => subUptime(ctx), rewards: () => subRewards(ctx), accounts: () => subAccounts(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.chain.kind === 'evm') {
     if (r.sub === 'block') return evmBlock(ctx, r.arg);
