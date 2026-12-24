@@ -7,7 +7,7 @@ const IC = { star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4
   dl: 'M12 4v11M7 10l5 5 5-5M5 20h14', x: 'M6 6l12 12M18 6 6 18', bell: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0' };
 
 /* ---------- Telegram alerts (scripts/alertbot.py) ---------- */
-export const ALERT_BOT = ''; // bot username without @, set once the bot is live
+export const ALERT_BOT = 'VickyValidatorWatchBot'; // bot username without @, set once the bot is live
 export const alertBtn = (chain, addr) => ALERT_BOT ? `<a class="btn sm abtn" href="https://t.me/${ALERT_BOT}?start=${encodeURIComponent(chain + '_' + addr)}" target="_blank" rel="noopener" title="Get a Telegram message when this changes">${icon(IC.bell, 15)}<span>Telegram alerts</span></a>` : '';
 
 /* ---------- watchlist ---------- */
