@@ -30,7 +30,7 @@ EXPLORER = "https://explorer.vickypulsican.com/#"
 MAX_WATCH = 10
 TG = "https://api.telegram.org/bot" + TOKEN + "/"
 CHAINS = {"redbelly": "Redbelly", "humanode": "Humanode", "genesisl1": "GenesisL1"}
-ICON = {"redbelly": "🔴", "humanode": "🧬", "genesisl1": "🔷"}
+ICON = {"redbelly": "⛓", "humanode": "🧬", "genesisl1": "🔷"}
 ALIAS = {"rb": "redbelly", "rbn": "redbelly", "redbelly": "redbelly", "hm": "humanode", "hmnd": "humanode", "humanode": "humanode",
          "gl1": "genesisl1", "genesis": "genesisl1", "genesisl1": "genesisl1"}
 ASK = {"redbelly": "Send your <b>Redbelly node address</b> (0x…) or its <b>hostname</b>.",
@@ -148,14 +148,22 @@ def rb_state(a, cache=None):
             st[k] = int(get(f"{RBN}/v1/address/{who}", 15).get("balance") or 0) / ONE
         except Exception:
             st[k] = None
-    host, port = n.get("host"), n.get("rpc_port") or 8545
-    st["height"] = None
+    host, port, cport = n.get("host"), n.get("rpc_port") or 8545, n.get("consensus_port") or 1888
+    st["height"], st["p2p"], st["cert"] = None, None, None
     if host:
+        # the consensus port has to be open for the node to work; the RPC port is often private
+        try:
+            socket.create_connection((host, cport), timeout=6).close()
+            st["p2p"] = True
+        except Exception:
+            st["p2p"] = False
         try:
             st["height"] = int(rpc(f"https://{host}:{port}", "eth_blockNumber"), 16)
         except Exception:
             pass
-        st["cert"] = cert_days(host, port)
+        st["cert"] = cert_days(host, cport) if st["p2p"] else None
+        if st["cert"] is None and st["height"] is not None:
+            st["cert"] = cert_days(host, port)
     st["behind"] = (st["tip"] - st["height"]) if st["tip"] and st["height"] else None
     return st
 
@@ -262,23 +270,45 @@ def badge(chain, st):
         return "⚪ status unknown"
     if chain == "redbelly":
         r = st.get("role")
-        icon = {"governor": "👑", "candidate": "🟢", "jailed": "🚨", "tombstoned": "⛔"}.get(r, "⚪")
+        icon = {"governor": "👑", "candidate": "🪪", "jailed": "🚨", "tombstoned": "⛔"}.get(r, "•")
         q = f" · queue #{st['queue']}" if r == "candidate" and st.get("queue") else ""
-        sync = "" if st.get("behind") is None else (" · ✅ synced" if st["behind"] <= 20 else f" · ⏳ {st['behind']} behind")
+        sync = (f" · ⏳ {st['behind']} behind" if (st.get("behind") or 0) > 20 else " · synced" if st.get("behind") is not None
+                else " · online" if st.get("p2p") else " · not reachable" if st.get("p2p") is False else "")
         return f"{icon} {e(str(r or 'registered')).capitalize()}{q}{sync}"
     if chain == "humanode":
         if not st.get("in_set"):
             return "⛔ Not in the validator set"
         if not st.get("exp"):
-            return "🟢 In the set (fixed set)"
+            return "🛡 In the set (fixed set)"
         ms = st["exp"] - time.time() * 1000
         cy = f" · {st['pass']}/42 epochs" if st.get("pass") is not None else ""
-        return f"{'🚨' if ms < 7200000 else '⏰' if ms < 86400000 else '🟢'} Bioauth {left(st['exp'])}{cy}"
+        return f"{'🚨' if ms < 7200000 else '⏰' if ms < 86400000 else '🧬'} Bioauth {left(st['exp'])}{cy}"
     if st.get("jailed"):
         return "🚨 Jailed"
     if st.get("status") != "BOND_STATUS_BONDED":
         return "⚪ Not in the active set"
-    return f"🟢 Active · rank #{st.get('rank') or '—'}" + (f" · missed {st['missed']}" if st.get("missed") else "")
+    return f"✅ Active · rank #{st.get('rank') or '—'}" + (f" · missed {st['missed']}" if st.get("missed") else "")
+
+
+def health(chain, st):
+    """🟢 all good · 🟠 needs attention · 🔴 problem"""
+    if not st:
+        return "⚪"
+    if chain == "redbelly":
+        if st.get("role") in ("jailed", "tombstoned") or st.get("p2p") is False:
+            return "🔴"
+        if (st.get("behind") or 0) > 100 or (st.get("signer_bal") is not None and st["signer_bal"] < 1) or (st.get("cert") is not None and st["cert"] <= 14):
+            return "🟠"
+        return "🟢"
+    if chain == "humanode":
+        if not st.get("in_set") or st.get("disabled"):
+            return "🔴"
+        if st.get("blocks_1h") == 0 or (st.get("exp") and st["exp"] - time.time() * 1000 < 86400000):
+            return "🟠"
+        return "🟢"
+    if st.get("jailed"):
+        return "🔴"
+    return "🟢" if st.get("status") == "BOND_STATUS_BONDED" else "🟠"
 
 
 def bar(ms, total=7 * 86400000, n=10):
@@ -291,17 +321,18 @@ def details(chain, st, a):
     if not st:
         return "<i>status not available right now</i>"
     if chain == "redbelly":
-        sync = ("❌ not reachable" if st.get("height") is None else "✅ in sync" if (st.get("behind") or 0) <= 20 else f"⏳ {st['behind']} blocks behind")
+        online = "✅ online (consensus port answers)" if st.get("p2p") else "❌ not reachable" if st.get("p2p") is False else "—"
+        sync = ("✅ in sync" if (st.get("behind") or 0) <= 20 else f"⏳ {st['behind']} blocks behind") if st.get("height") is not None else "🔒 RPC is private, sync can't be read from outside"
         paid = ""
         if st.get("role") == "candidate" and st.get("queue") and st.get("limit"):
             paid = " · in the paid set" if st["queue"] <= st["limit"] else " · outside the paid set"
         cert = "" if st.get("cert") is None else f"\n🔐 TLS cert:  <b>{st['cert']} days</b> left"
         qtxt = f" · queue #{st['queue']}" if st.get("queue") else ""
         return (f"👑 Role:  <b>{e(str(st.get('role')))}</b>{qtxt}{paid}\n"
-                f"🔗 Chain block:  <b>{num(st.get('tip'), 0)}</b>\n🖥 Node block:  <b>{num(st.get('height'), 0)}</b>\n🔄 Sync:  {sync}{cert}\n\n"
+                f"📡 Node:  {online}\n🔗 Chain block:  <b>{num(st.get('tip'), 0)}</b>\n🖥 Node block:  <b>{num(st.get('height'), 0) if st.get('height') is not None else '—'}</b>\n🔄 Sync:  {sync}{cert}\n\n"
                 f"💎 Stake:  <b>{num(st.get('stake'))}</b> RBNT\n💵 Withdrawable:  <b>{num(st.get('withdrawable'))}</b> RBNT\n"
-                f"💰 Rewards credited:  <b>{num(st.get('owed'))}</b> RBNT\n🔏 Signing balance:  <b>{num(st.get('signer_bal'), 4)}</b> RBNT\n"
-                f"💸 Node address balance:  <b>{num(st.get('node_bal'), 4)}</b> RBNT\n\n"
+                f"💰 Rewards wallet:  <b>{num(st.get('node_bal'), 4)}</b> RBNT\n🕓 Owed, not paid yet:  <b>{num(st.get('owed'), 4)}</b> RBNT\n"
+                f"🔏 Signing balance:  <b>{num(st.get('signer_bal'), 4)}</b> RBNT\n\n"
                 f"🚨 Jailings:  <b>{st.get('jailings') or 0}/5</b> · ⚠️ Faulty:  <b>{st.get('faulty') or 0}/5</b>")
     if chain == "humanode":
         out = []
@@ -346,14 +377,15 @@ def diff(chain, label, old, new):
         if old and (new.get("faulty") or 0) > (o.get("faulty") or 0):
             out.append(("⚠️ Faulty downgrade", f"{name} got a faulty downgrade.\nCount: <b>{new['faulty']}/5</b>"))
         if new.get("host"):
-            if new.get("height") is None:
+            if new.get("p2p") is False:
                 keep["unreach"] = (o.get("unreach") or 0) + 1
-                if keep["unreach"] == 2:
-                    out.append(("🔌 Node not reachable", f"{name} did not answer on its RPC port twice in a row.\nCheck that the node and its TLS proxy are running."))
-            else:
-                if (o.get("unreach") or 0) >= 2:
+                if keep["unreach"] == 3:  # 3 checks in a row (~15 min) so a short blip or a restart is not reported
+                    out.append(("🔌 Node not reachable", f"{name} has not answered on its consensus port for ~15 minutes.\nCheck that the node is running."))
+            elif new.get("p2p"):
+                if (o.get("unreach") or 0) >= 3:
                     out.append(("✅ Node reachable again", f"{name} answers again."))
                 keep["unreach"] = 0
+            if new.get("height") is not None:
                 b = new.get("behind")
                 if b is not None and b > 100 and not o.get("behind_on"):
                     out.append(("⏳ Node falling behind", f"{name} is <b>{b:,}</b> blocks behind the chain.\nNode block: {new['height']:,} · chain: {new['tip']:,}"))
@@ -461,7 +493,7 @@ def daily_reports(c):
                 st = state_of(ch, a, cache)
             except Exception:
                 st = None
-            say(chat, f"📅 <b>Daily report</b>\n{LINE}\n{ICON[ch]} <b>{e(l)}</b> · {CHAINS[ch]}\n{badge(ch, st)}\n\n{details(ch, st, a)}\n\n<i>{time.strftime('%d %b %Y · %H:%M UTC', time.gmtime())}</i>",
+            say(chat, f"📅 <b>Daily report</b>\n{LINE}\n{health(ch, st)} <b>{e(l)}</b> · {CHAINS[ch]}\n{badge(ch, st)}\n\n{details(ch, st, a)}\n\n<i>{time.strftime('%d %b %Y · %H:%M UTC', time.gmtime())}</i>",
                 kb([("🔍 Open in explorer", "url:" + link(ch, a))], [("📋 My nodes", "nodes"), ("📅 Daily report off", "daily")]))
 
 
@@ -514,10 +546,10 @@ def check_all(c):
 def home(c, chat, first=None):
     L = c.execute("SELECT chain, label, state FROM watch WHERE chat=? ORDER BY id", (chat,)).fetchall()
     hi = f"Hi {e(first)}! " if first else ""
-    lines = "\n".join(f"{ICON[ch]} <b>{e(l)}</b>\n      {badge(ch, json.loads(s) if s else None)}" for ch, l, s in L) or "<i>No nodes yet. Tap ➕ to add one.</i>"
+    lines = "\n".join(f"{health(ch, json.loads(s) if s else None)} <b>{e(l)}</b> · {CHAINS[ch]}\n      {badge(ch, json.loads(s) if s else None)}" for ch, l, s in L) or "<i>No nodes yet. Tap ➕ to add one.</i>"
     text = (f"🛡 <b>Vicky_Pulsican · Node Alerts</b>\n{LINE}\n{hi}Get a message the moment something changes on your node.\n\n"
             f"📡 <b>Your watchlist</b> ({len(L)}/{MAX_WATCH})\n{lines}\n\n"
-            f"⏱ Checked every {CHECK // 60} min · 🔒 public chain data only")
+            f"🟢 all good · 🟠 needs a look · 🔴 problem\n⏱ Checked every {CHECK // 60} min · 🔒 public chain data only")
     return text, kb([("➕ Redbelly", "add:redbelly"), ("➕ Humanode", "add:humanode"), ("➕ GenesisL1", "add:genesisl1")],
                     [("📋 My nodes", "nodes"), ("📊 Network status", "net")],
                     [("🔔 What you get", "what"), (f"📅 Daily report: {'ON' if daily_on(c, chat) else 'OFF'}", "daily")],
@@ -530,7 +562,7 @@ def nodes_screen(c, chat):
     L = c.execute("SELECT id, chain, addr, label, state FROM watch WHERE chat=? ORDER BY id", (chat,)).fetchall()
     if not L:
         return f"📋 <b>My nodes</b>\n{LINE}\n<i>You are not watching anything yet.</i>", kb([("➕ Add a node", "addmenu")], [("⬅️ Back", "home")])
-    body = "\n\n".join(f"{i}. {ICON[ch]} <b>{e(l)}</b> · {CHAINS[ch]}\n      {badge(ch, json.loads(s) if s else None)}" for i, (_, ch, a, l, s) in enumerate(L, 1))
+    body = "\n\n".join(f"{i}. {health(ch, json.loads(s) if s else None)} <b>{e(l)}</b> · {CHAINS[ch]}\n      {badge(ch, json.loads(s) if s else None)}" for i, (_, ch, a, l, s) in enumerate(L, 1))
     rows = [[(f"{i}. 🔍 {l[:18]}", f"node:{wid}"), ("🗑 Remove", f"rm:{wid}")] for i, (wid, ch, a, l, s) in enumerate(L, 1)]
     return f"📋 <b>My nodes</b> ({len(L)}/{MAX_WATCH})\n{LINE}\n{body}", kb(*rows, [("➕ Add", "addmenu"), ("⬅️ Back", "home")])
 
@@ -544,7 +576,7 @@ def node_screen(c, chat, wid):
         st = state_of(ch, a)
     except Exception:
         st = None
-    text = (f"{ICON[ch]} <b>{e(l)}</b>\n{LINE}\n{CHAINS[ch]} · <code>{e(a)}</code>\n\n{badge(ch, st)}\n\n{details(ch, st, a)}"
+    text = (f"{health(ch, st)} <b>{e(l)}</b>\n{LINE}\n{ICON[ch]} {CHAINS[ch]} · <code>{e(a)}</code>\n\n{badge(ch, st)}\n\n{details(ch, st, a)}"
             f"\n\n<i>live · {time.strftime('%d %b · %H:%M UTC', time.gmtime())}</i>")
     return text, kb([("🔍 Open in explorer", "url:" + link(ch, a))], [("🔄 Refresh", f"node:{wid}"), ("🗑 Remove", f"rm:{wid}")], [("⬅️ My nodes", "nodes")])
 
@@ -631,7 +663,7 @@ def add(c, chat, chain, q):
         return say(chat, f"ℹ️ You already watch <b>{e(label)}</b>.", kb([("📋 My nodes", "nodes")]))
     wid = c.execute("SELECT id FROM watch WHERE chat=? AND chain=? AND addr=?", (chat, chain, a)).fetchone()[0]
     heads = ("\n\n⚠️ <b>Heads-up</b>\n" + "\n".join(f"• {t}" for t, _ in warn)) if warn else ""
-    say(chat, f"✅ <b>Now watching</b>\n{LINE}\n{ICON[chain]} <b>{e(label)}</b> · {CHAINS[chain]}\n{badge(chain, st)}{heads}\n\n<i>I will message you the moment it changes. Tap 📋 My nodes for the full status.</i>",
+    say(chat, f"✅ <b>Now watching</b>\n{LINE}\n{health(chain, st)} <b>{e(label)}</b> · {CHAINS[chain]}\n{badge(chain, st)}{heads}\n\n<i>I will message you the moment it changes. Tap 📋 My nodes for the full status.</i>",
         kb([("🔍 Open in explorer", "url:" + link(chain, a))], [("📋 My nodes", "nodes"), ("➕ Add another", "addmenu")], [("🏠 Home", "home")]))
 
 
@@ -662,7 +694,7 @@ def on_callback(c, q):
     if d == "help":
         return edit(chat, mid, HELP, BACK)
     if d == "addmenu":
-        return edit(chat, mid, f"➕ <b>Add a node</b>\n{LINE}\nWhich network?", kb([("🔴 Redbelly", "add:redbelly"), ("🧬 Humanode", "add:humanode"), ("🔷 GenesisL1", "add:genesisl1")], [("⬅️ Back", "home")]))
+        return edit(chat, mid, f"➕ <b>Add a node</b>\n{LINE}\nWhich network?", kb([("⛓ Redbelly", "add:redbelly"), ("🧬 Humanode", "add:humanode"), ("🔷 GenesisL1", "add:genesisl1")], [("⬅️ Back", "home")]))
     if d.startswith("add:") and d[4:] in CHAINS:
         c.execute("INSERT OR REPLACE INTO pending VALUES(?,?,?)", (chat, d[4:], int(time.time()))); c.commit()
         return say(chat, f"{ICON[d[4:]]} {ASK[d[4:]]}", {"force_reply": True, "input_field_placeholder": "paste the address here"})
@@ -694,7 +726,7 @@ def on_message(c, m):
     if cmd == "/watch":
         p = rest.split()
         if len(p) < 2:
-            return say(chat, f"➕ <b>Add a node</b>\n{LINE}\nWhich network?", kb([("🔴 Redbelly", "add:redbelly"), ("🧬 Humanode", "add:humanode"), ("🔷 GenesisL1", "add:genesisl1")]))
+            return say(chat, f"➕ <b>Add a node</b>\n{LINE}\nWhich network?", kb([("⛓ Redbelly", "add:redbelly"), ("🧬 Humanode", "add:humanode"), ("🔷 GenesisL1", "add:genesisl1")]))
         return add(c, chat, ALIAS.get(p[0].lower(), ""), p[1])
     if cmd in ("/nodes", "/list"):
         return say(chat, *nodes_screen(c, chat))
