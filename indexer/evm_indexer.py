@@ -227,7 +227,7 @@ class Indexer:
                 lat = time.time() - t0
                 self.meta("head", head); self.meta("head_seen", int(time.time()))
                 if lat > a.slow:
-                    self.pause_until = time.time() + 60
+                    self.pause_until = time.time() + 60; self.slow_why = f"eth_blockNumber took {lat:.1f}s"
                 # 1) new blocks first
                 while tip < head and not self.stop:
                     nums = list(range(tip + 1, min(head, tip + a.chunk) + 1))
@@ -239,16 +239,18 @@ class Indexer:
                     lo = max(back - min(a.chunk, budget), max(a.floor, 1))
                     nums = list(range(lo, back))
                     s = time.time()
-                    self.store(self.fetch(nums))
+                    got = self.fetch(nums)
+                    took = time.time() - s  # only the node's answer counts here, not our own disk writes
+                    self.store(got)
                     back = lo; self.meta("back", back); budget -= len(nums)
-                    if time.time() - s > a.slow * 2:  # node got slow under our reads: back off
-                        self.pause_until = time.time() + 60
+                    if took > a.slow * 2:  # node got slow under our reads: back off
+                        self.pause_until = time.time() + 60; self.slow_why = f"history batch took {took:.1f}s"
                         break
                     time.sleep(len(nums) / max(a.rate, 0.1))
                 if time.time() - last_log > 300:
                     total = self.db.execute("SELECT COUNT(*) FROM blocks").fetchone()[0]
                     print(f"head {head} tip {tip} history>={back} blocks {total}"
-                          f"{' (paused: node slow)' if time.time() < self.pause_until else ''}", flush=True)
+                          f"{' (paused: node slow, ' + getattr(self, 'slow_why', '') + ')' if time.time() < self.pause_until else ''}", flush=True)
                     last_log = time.time()
             except Exception as e:
                 print(f"error: {e}", file=sys.stderr, flush=True)
