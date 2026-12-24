@@ -234,7 +234,8 @@ class Indexer:
                     self.store(self.fetch(nums))
                     tip = nums[-1]; self.meta("tip", tip)
                 # 2) history, within the rate budget
-                gov = getattr(self.node, "governor", False) is True  # GovGuard: our validator is on duty, no history now
+                # GovGuard: our validator is on duty and we read from it -> no history now (reading a public RPC: no pause)
+                gov = getattr(self.node, "governor", False) is True and urlparse(self.node.local.url).hostname in ("localhost", "127.0.0.1")
                 budget = 0 if time.time() < self.pause_until or gov else int(a.rate * a.interval)
                 while budget > 0 and back > max(a.floor, 1) and not self.stop:
                     lo = max(back - min(a.chunk, budget), max(a.floor, 1))
@@ -252,7 +253,7 @@ class Indexer:
                     total = self.db.execute("SELECT COUNT(*) FROM blocks").fetchone()[0]
                     print(f"head {head} tip {tip} history>={back} blocks {total}"
                           f"{' (paused: node slow, ' + getattr(self, 'slow_why', '') + ')' if time.time() < self.pause_until else ''}"
-                          f"{' (history paused: our node is a governor)' if getattr(self.node, 'governor', False) is True else ''}", flush=True)
+                          f"{' (history paused: our node is a governor)' if gov else ''}", flush=True)
                     last_log = time.time()
             except Exception as e:
                 print(f"error: {e}", file=sys.stderr, flush=True)
