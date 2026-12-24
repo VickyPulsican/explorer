@@ -502,17 +502,23 @@ class Api(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split("/") if p]
         if parts[:1] == ["v1"]:
             parts = parts[1:]
+        if not S.busy.acquire(timeout=8):
+            return self.send(503, {"error": "busy, try again"}, 0)
         try:
             db = sqlite3.connect(f"file:{S.dbpath}?mode=ro", uri=True, timeout=5)
             db.row_factory = sqlite3.Row
-            code, obj, cache = route(S, db, parts, q)
-            db.close()
+            try:
+                code, obj, cache = route(S, db, parts, q)
+            finally:
+                db.close()
             self.send(code, obj, cache)
         except ValueError as e:
             self.send(400, {"error": str(e)}, 0)
         except Exception as e:
             self.send(500, {"error": "internal"}, 0)
             print(f"api error {self.path}: {e}", file=sys.stderr, flush=True)
+        finally:
+            S.busy.release()
 
 
 def lim(q, d=25, m=100):
@@ -600,8 +606,8 @@ def route(S, db, p, q):
         r = db.execute("SELECT t.* FROM addr x JOIN txs t ON t.hash=x.hash WHERE x.a=? AND (x.n<? OR (x.n=? AND x.i<?)) "
                        "ORDER BY x.n DESC, x.i DESC LIMIT ?", (a, bn, bn, bi if before else 1 << 30, lim(q)))
         txs = rows(r)
-        cnt = db.execute("SELECT COUNT(*) FROM addr WHERE a=?", (a,)).fetchone()[0]
-        first = db.execute("SELECT MIN(n) FROM addr WHERE a=?", (a,)).fetchone()[0]
+        cnt = S.cached(("cnt", a), 600, lambda: db.execute("SELECT COUNT(*) FROM (SELECT 1 FROM addr WHERE a=? LIMIT 100000)", (a,)).fetchone()[0])
+        first = S.cached(("first", a), 3600, lambda: db.execute("SELECT MIN(n) FROM addr WHERE a=?", (a,)).fetchone()[0])
         live = S.cached(("acct", a), 15, lambda: S.node.batch([("eth_getBalance", [a, "latest"]),
                                                               ("eth_getTransactionCount", [a, "latest"]),
                                                               ("eth_getCode", [a, "latest"])]))
@@ -655,41 +661,12 @@ def route(S, db, p, q):
         return 200, out, 15
     if p == ["activity"]:
         days = max(1, min(int(q.get("days", 30)), 90))
-        def build():
-            today = int(time.time()) // 86400 * 86400
-            res = []
-            done = S.__dict__.setdefault("_days", {})  # finished UTC days never change: compute each once
-            for d in range(days - 1, -1, -1):
-                t0 = today - d * 86400
-                key = time.strftime("%Y-%m-%d", time.gmtime(t0))
-                if d > 0 and key in done:
-                    res.append(done[key])
-                    continue
-                b = day_bounds(db, t0, t0 + 86400)
-                row = {"day": time.strftime("%Y-%m-%d", time.gmtime(t0)), "txs": 0, "active": 0, "contracts": 0, "failed": 0, "fees": 0}
-                if b:
-                    r = db.execute("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0), SUM(CAST(fee AS REAL)) FROM txs INDEXED BY txs_n WHERE n BETWEEN ? AND ?", b).fetchone()
-                    row.update(txs=r[0], active=r[1], contracts=r[2], failed=r[3] or 0, fees=round((r[4] or 0) / 1e18, 4))
-                if d > 0 and b and int(meta.get("back", 0)) < b[0]:
-                    done[key] = row
-                res.append(row)
-            return res
-        hit = S.cache.get(("activity", days))
-        if hit and time.time() - hit[0] < 300:
-            res = hit[1]
-        else:
-            res = build()
-            with S.lock:
-                S.cache[("activity", days)] = (time.time(), res)
-        return 200, {"days": res}, 600
+        res = activity_rows(S, days)  # built by the stats thread, never inside a request
+        return (200, {"days": res}, 600) if res else (503, {"error": "activity is being computed"}, 30)
     if p == ["rhythm"]:
         last = rows(db.execute("SELECT n, ts, txc FROM blocks ORDER BY n DESC LIMIT 120"))[::-1]
-        t0 = int(time.time()) // 86400 * 86400
-        b = day_bounds(db, t0, t0 + 86400)
-        today = {"blocks": 0, "txs": 0, "fees": 0}
-        if b:
-            r = db.execute("SELECT COUNT(*), SUM(CAST(fee AS REAL)) FROM txs INDEXED BY txs_n WHERE n BETWEEN ? AND ?", b).fetchone()
-            today = {"blocks": b[1] - b[0] + 1, "txs": r[0], "fees": round((r[1] or 0) / 1e18, 4)}
+        t = getattr(S, "today", None) or {}
+        today = {"blocks": t.get("blocks", 0), "txs": t.get("txs", 0), "fees": t.get("fees", 0)}
         return 200, {"blocks": last, "today": today, "now": int(time.time())}, 3
     if p == ["nodes"]:
         r = rb_nodes(S)
@@ -700,6 +677,85 @@ def route(S, db, p, q):
     return 404, {"error": "unknown path"}, 60
 
 
+# ---- daily activity, computed by ONE background thread (a request never scans a day of txs) ----
+ACT_SQL = ("SELECT COUNT(*), COUNT(DISTINCT frm), COUNT(created), SUM(status=0), SUM(CAST(fee AS REAL)) "
+           "FROM txs INDEXED BY txs_n WHERE n BETWEEN ? AND ?")
+
+
+def activity_rows(S, days):
+    st = getattr(S, "act", None)
+    if not st:
+        return None
+    today = int(time.time()) // 86400 * 86400
+    out = []
+    for d in range(days - 1, -1, -1):
+        key = time.strftime("%Y-%m-%d", time.gmtime(today - d * 86400))
+        row = (S.today if d == 0 and getattr(S, "today", None) and S.today.get("day") == key else st.get(key)) or \
+            {"day": key, "txs": 0, "active": 0, "contracts": 0, "failed": 0, "fees": 0}
+        out.append({k: row.get(k, 0) for k in ("day", "txs", "active", "contracts", "failed", "fees")} | {"day": key})
+    return out
+
+
+def stats_worker(S, dbpath, pause=0.5):
+    """Finished days are stored in <db>-stats.json and computed once (again only if history grows to cover
+    more of that day). Today is counted incrementally: only blocks added since the last pass are read."""
+    path = dbpath[:-3] + "-stats.json" if dbpath.endswith(".db") else dbpath + "-stats.json"
+    try:
+        S.act = json.load(open(path)).get("days", {})
+    except Exception:
+        S.act = {}
+    S.today, senders = None, set()
+    while True:
+        try:
+            db = sqlite3.connect(f"file:{dbpath}?mode=ro", uri=True, timeout=30)
+            back = int((db.execute("SELECT v FROM meta WHERE k='back'").fetchone() or [0])[0] or 0)
+            now = int(time.time()); t_today = now // 86400 * 86400
+            changed = False
+            for d in range(90, 0, -1):  # finished days, oldest first
+                t0 = t_today - d * 86400
+                key = time.strftime("%Y-%m-%d", time.gmtime(t0))
+                old = S.act.get(key)
+                if old and (old.get("full") or old.get("back") == back):
+                    continue
+                b = day_bounds(db, t0, t0 + 86400)
+                row = {"day": key, "txs": 0, "active": 0, "contracts": 0, "failed": 0, "fees": 0, "back": back}
+                if b:
+                    r = db.execute(ACT_SQL, b).fetchone()
+                    row.update(txs=r[0], active=r[1], contracts=r[2], failed=r[3] or 0, fees=round((r[4] or 0) / 1e18, 4))
+                    row["full"] = back < b[0]
+                S.act[key] = row; changed = True
+                time.sleep(pause)
+            if changed:
+                keep = {k: v for k, v in S.act.items() if k >= time.strftime("%Y-%m-%d", time.gmtime(t_today - 95 * 86400))}
+                tmp = path + ".tmp"
+                json.dump({"days": keep}, open(tmp, "w")); os.replace(tmp, path); S.act = keep
+            key = time.strftime("%Y-%m-%d", time.gmtime(t_today))
+            t = S.today if S.today and S.today.get("day") == key else None
+            if not t:
+                b = day_bounds(db, t_today, t_today + 86400)
+                t = {"day": key, "txs": 0, "active": 0, "contracts": 0, "failed": 0, "fees": 0, "fee_wei": 0.0,
+                     "blocks": 0, "first": b[0] if b else None, "last": (b[0] - 1) if b else None}
+                senders = set()
+            top = (db.execute("SELECT MAX(n) FROM blocks").fetchone() or [None])[0]
+            if top is not None:
+                if t["first"] is None:
+                    b = day_bounds(db, t_today, t_today + 86400)
+                    if b:
+                        t["first"], t["last"] = b[0], b[0] - 1
+                if t["first"] is not None and top > t["last"]:
+                    for frm, created, status, fee in db.execute(
+                            "SELECT frm, created, status, fee FROM txs INDEXED BY txs_n WHERE n BETWEEN ? AND ?", (t["last"] + 1, top)):
+                        t["txs"] += 1; senders.add(frm); t["contracts"] += created is not None
+                        t["failed"] += status == 0; t["fee_wei"] += float(fee or 0)
+                    t["last"] = top; t["blocks"] = top - t["first"] + 1
+                    t["active"] = len(senders); t["fees"] = round(t["fee_wei"] / 1e18, 4)
+            S.today = t
+            db.close()
+        except Exception as e:
+            print(f"stats worker: {e}", file=sys.stderr, flush=True)
+        time.sleep(120)
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -707,6 +763,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(addr, Api)
         self.dbpath, self.node, self.rps = dbpath, node, rps
         self.hits, self.cache, self.lock = defaultdict(list), {}, threading.Lock()
+        self.busy = threading.BoundedSemaphore(6)  # at most 6 requests read the database at once
 
     def allow(self, ip):
         now = time.time()
@@ -763,15 +820,7 @@ def main():
         srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
         srv.metrics_url = a.metrics or None
         threading.Thread(target=lambda: rb_nodes(srv), daemon=True).start()  # warm the node list
-        def warm_activity():  # the first 30-day pass is slow on a big database: do it before any visitor asks
-            try:
-                db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True, timeout=30)
-                db.row_factory = sqlite3.Row
-                route(srv, db, ["activity"], {"days": "30"})
-                db.close()
-            except Exception as e:
-                print(f"activity warm-up failed: {e}", file=sys.stderr, flush=True)
-        threading.Thread(target=warm_activity, daemon=True).start()
+        threading.Thread(target=stats_worker, args=(srv, a.db), daemon=True).start()
         print(f"API on http://{a.listen}", flush=True)
         srv.serve_forever()
 

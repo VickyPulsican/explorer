@@ -10,6 +10,9 @@ Restart=always
 RestartSec=5
 User=evmidx
 Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+IOWeight=20
 CPUQuota=50%
 MemoryMax=512M
 
