@@ -341,7 +341,7 @@ def dec_nodecfg(h, w=None, t0=None):
         return "".join(w[s + 1:s + 1 + (ln + 31) // 32])[:ln * 2]
     host = bytes.fromhex(dyn(7)).decode("utf-8", "replace")
     return {"registered": int(f(0), 16), "id": int(f(1), 16), "address": "0x" + f(5)[24:], "signer": "0x" + f(6)[24:],
-            "host": host, "exit": int(f(8), 16), "bls_set": len(dyn(9)) > 0, "identity_set": int(f(10), 16) != 0,
+            "host": host, "rpc_port": int(f(2), 16), "exit": int(f(8), 16), "bls_set": len(dyn(9)) > 0, "identity_set": int(f(10), 16) != 0,
             "owner": "0x" + f(11)[24:], "last_governor": int(f(12), 16)}
 
 

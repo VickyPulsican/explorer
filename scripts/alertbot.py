@@ -17,7 +17,7 @@ Environment:
   GL1_REST    default https://api.gl1infra.online
   CHECK_SEC   default 300
 """
-import html, json, os, re, sqlite3, time, urllib.parse, urllib.request
+import base64, hashlib, html, json, os, re, socket, sqlite3, ssl, time, urllib.parse, urllib.request
 
 TOKEN = open(os.environ.get("TOKEN_FILE", "/etc/vp-alertbot/token")).read().strip()
 DB = os.environ.get("DB", "/var/lib/vp-alertbot/bot.db")
@@ -90,10 +90,32 @@ def db():
     c.execute("CREATE TABLE IF NOT EXISTS watch(id INTEGER PRIMARY KEY, chat INTEGER, chain TEXT, addr TEXT, label TEXT, state TEXT, added INTEGER, UNIQUE(chat, chain, addr))")
     c.execute("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS pending(chat INTEGER PRIMARY KEY, chain TEXT, at INTEGER)")
+    c.execute("CREATE TABLE IF NOT EXISTS prefs(chat INTEGER PRIMARY KEY, daily INTEGER DEFAULT 0)")
     return c
 
 
 # ---------- reading each chain ----------
+ONE = 10 ** 18
+
+
+def rpc(url, method, params=None, timeout=8):
+    ctx = ssl.create_default_context()
+    req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or []}).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "vp-alertbot"})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        return json.load(r).get("result")
+
+
+def cert_days(host, port, timeout=6):
+    """days until the node's TLS certificate expires (None if it could not be read)"""
+    try:
+        ctx = ssl.create_default_context()
+        with socket.create_connection((host, port), timeout=timeout) as sk, ctx.wrap_socket(sk, server_hostname=host) as ss:
+            return int((ssl.cert_time_to_seconds(ss.getpeercert()["notAfter"]) - time.time()) // 86400)
+    except Exception:
+        return None
+
+
 def rb_lookup(q):
     q = q.lower()
     if re.fullmatch(r"0x[0-9a-f]{40}", q):
@@ -105,25 +127,118 @@ def rb_lookup(q):
     return None, None
 
 
-def rb_state(a):
+def rb_state(a, cache=None):
+    cache = {} if cache is None else cache
     n = get(f"{RBN}/v1/node/{a}", 60)
-    return {"role": n.get("role"), "jailings": n.get("jailings"), "faulty": n.get("faulty_downgrades"), "host": n.get("host"), "queue": n.get("queue")}
+    if "tip" not in cache:
+        try:
+            cache["tip"] = get(RBN + "/v1/status", 15).get("tip")
+        except Exception:
+            cache["tip"] = None
+        try:
+            g = get(RBN + "/v1/nodes", 60)
+            cache["limit"] = g.get("paid_candidate_limit")
+        except Exception:
+            cache["limit"] = None
+    st = {"role": n.get("role"), "jailings": n.get("jailings"), "faulty": n.get("faulty_downgrades"), "host": n.get("host"), "queue": n.get("queue"),
+          "stake": int(n.get("stake") or 0) / ONE, "withdrawable": int(n.get("withdrawable") or 0) / ONE, "owed": int(n.get("owed") or 0) / ONE,
+          "last_gov": n.get("last_governor"), "limit": cache.get("limit"), "tip": cache.get("tip")}
+    for k, who in (("signer_bal", n.get("signer")), ("node_bal", n.get("address"))):
+        try:
+            st[k] = int(get(f"{RBN}/v1/address/{who}", 15).get("balance") or 0) / ONE
+        except Exception:
+            st[k] = None
+    host, port = n.get("host"), n.get("rpc_port") or 8545
+    st["height"] = None
+    if host:
+        try:
+            st["height"] = int(rpc(f"https://{host}:{port}", "eth_blockNumber"), 16)
+        except Exception:
+            pass
+        st["cert"] = cert_days(host, port)
+    st["behind"] = (st["tip"] - st["height"]) if st["tip"] and st["height"] else None
+    return st
 
 
 def hm_state(a, cache):
     if "hm" not in cache:
         cache["hm"] = {v["address"]: v for v in get(HMND + "/v1/validators").get("validators", [])}
+        try:
+            r = get(HMND + "/v1/rewards", 30)
+            on = [x["n"] for x in r.get("cycles", []) if x.get("ongoing")]
+            cache["cyc"] = {x["n"]: x for x in r.get("cycles", []) if x.get("n") is not None}
+            cache["live"] = get(HMND + f"/v1/rewards?cycle={on[0]}", 30) if on else None
+            cache["done"] = r
+        except Exception:
+            cache["cyc"], cache["live"], cache["done"] = {}, None, None
     v = cache["hm"].get(a)
-    return {"in_set": bool(v), "exp": (v or {}).get("bioauth_expires")}
+    st = {"in_set": bool(v), "exp": (v or {}).get("bioauth_expires"), "blocks_1h": (v or {}).get("blocks_1h"), "disabled": bool((v or {}).get("disabled"))}
+    lv = cache.get("live")
+    if lv:
+        me = next((x for x in lv.get("validators", []) if x.get("address") == a), None)
+        st["cycle"], st["pass"], st["fail"] = lv.get("cycle"), (me or {}).get("pass"), (me or {}).get("fail")
+        st["est"] = (me or {}).get("estimate")
+    dn = cache.get("done")
+    if dn:
+        me = next((x for x in dn.get("validators", []) if x.get("address") == a), None)
+        c = cache["cyc"].get(dn.get("cycle"), {})
+        st["last_cycle"] = {"n": dn.get("cycle"), "eligible": bool((me or {}).get("eligible")), "pass": (me or {}).get("pass"),
+                            "reward": (me or {}).get("reward") or (me or {}).get("estimate"), "paid": c.get("paid"), "pending": c.get("pending"),
+                            "approvals": c.get("approvals"), "threshold": c.get("threshold")} if me else None
+        st["price"] = dn.get("price_usd")
+    return st
 
 
-def gl1_state(a):
+def _bech32(hrp, data):
+    CH = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    def poly(v):
+        g, c = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3], 1
+        for d in v:
+            b = c >> 25; c = (c & 0x1ffffff) << 5 ^ d
+            for i in range(5):
+                c ^= g[i] if (b >> i) & 1 else 0
+        return c
+    acc, bits, out = 0, 0, []
+    for x in data:
+        acc = (acc << 8) | x; bits += 8
+        while bits >= 5:
+            bits -= 5; out.append((acc >> bits) & 31)
+    if bits:
+        out.append((acc << (5 - bits)) & 31)
+    hx = [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp]
+    pm = poly(hx + out + [0] * 6) ^ 1
+    return hrp + "1" + "".join(CH[d] for d in out + [(pm >> 5 * (5 - i)) & 31 for i in range(6)])
+
+
+def gl1_state(a, cache=None):
+    cache = {} if cache is None else cache
     v = get(f"{GL1}/cosmos/staking/v1beta1/validators/{a}")["validator"]
-    return {"jailed": bool(v.get("jailed")), "status": v.get("status"), "moniker": v.get("description", {}).get("moniker")}
+    st = {"jailed": bool(v.get("jailed")), "status": v.get("status"), "moniker": v.get("description", {}).get("moniker"),
+          "tokens": int(v.get("tokens") or 0) / ONE, "commission": round(float(v.get("commission", {}).get("commission_rates", {}).get("rate") or 0) * 100, 2)}
+    if "gl1_rank" not in cache:
+        try:
+            vs = get(GL1 + "/cosmos/staking/v1beta1/validators?status=BOND_STATUS_BONDED&pagination.limit=300", 30).get("validators", [])
+            vs.sort(key=lambda x: -int(x.get("tokens") or 0))
+            cache["gl1_rank"] = {x["operator_address"]: i + 1 for i, x in enumerate(vs)}
+            cache["gl1_total"] = sum(int(x.get("tokens") or 0) for x in vs) / ONE
+            cache["gl1_window"] = int(get(GL1 + "/cosmos/slashing/v1beta1/params", 15)["params"]["signed_blocks_window"])
+        except Exception:
+            cache["gl1_rank"], cache["gl1_total"], cache["gl1_window"] = {}, None, None
+    st["rank"] = cache["gl1_rank"].get(a)
+    st["power"] = round(st["tokens"] / cache["gl1_total"] * 100, 2) if cache.get("gl1_total") and st["status"] == "BOND_STATUS_BONDED" else None
+    st["window"] = cache.get("gl1_window")
+    try:
+        raw = base64.b64decode(v["consensus_pubkey"]["key"])
+        vc = _bech32("genesisvalcons", hashlib.sha256(raw).digest()[:20])
+        st["missed"] = int(get(f"{GL1}/cosmos/slashing/v1beta1/signing_infos/{vc}", 15)["val_signing_info"].get("missed_blocks_counter") or 0)
+    except Exception:
+        st["missed"] = None
+    return st
 
 
 def state_of(chain, a, cache=None):
-    return rb_state(a) if chain == "redbelly" else hm_state(a, cache if cache is not None else {}) if chain == "humanode" else gl1_state(a)
+    cache = {} if cache is None else cache
+    return rb_state(a, cache) if chain == "redbelly" else hm_state(a, cache) if chain == "humanode" else gl1_state(a, cache)
 
 
 def link(chain, a):
@@ -137,6 +252,10 @@ def left(ms):
     return f"{int(s // 86400)}d {int(s % 86400 // 3600)}h" if s >= 86400 else f"{int(s // 3600)}h {int(s % 3600 // 60)}m"
 
 
+def num(x, d=2):
+    return "—" if x is None else f"{x:,.{d}f}"
+
+
 def badge(chain, st):
     """one short status line for a node"""
     if not st:
@@ -145,17 +264,21 @@ def badge(chain, st):
         r = st.get("role")
         icon = {"governor": "👑", "candidate": "🟢", "jailed": "🚨", "tombstoned": "⛔"}.get(r, "⚪")
         q = f" · queue #{st['queue']}" if r == "candidate" and st.get("queue") else ""
-        return f"{icon} {e(str(r or 'registered')).capitalize()}{q} · jailings {st.get('jailings') or 0}/5"
+        sync = "" if st.get("behind") is None else (" · ✅ synced" if st["behind"] <= 20 else f" · ⏳ {st['behind']} behind")
+        return f"{icon} {e(str(r or 'registered')).capitalize()}{q}{sync}"
     if chain == "humanode":
         if not st.get("in_set"):
             return "⛔ Not in the validator set"
         if not st.get("exp"):
             return "🟢 In the set (fixed set)"
         ms = st["exp"] - time.time() * 1000
-        return f"{'🚨' if ms < 7200000 else '⏰' if ms < 86400000 else '🟢'} Bioauth {left(st['exp'])} left"
+        cy = f" · {st['pass']}/42 epochs" if st.get("pass") is not None else ""
+        return f"{'🚨' if ms < 7200000 else '⏰' if ms < 86400000 else '🟢'} Bioauth {left(st['exp'])}{cy}"
     if st.get("jailed"):
         return "🚨 Jailed"
-    return "🟢 Active" if st.get("status") == "BOND_STATUS_BONDED" else "⚪ Not in the active set"
+    if st.get("status") != "BOND_STATUS_BONDED":
+        return "⚪ Not in the active set"
+    return f"🟢 Active · rank #{st.get('rank') or '—'}" + (f" · missed {st['missed']}" if st.get("missed") else "")
 
 
 def bar(ms, total=7 * 86400000, n=10):
@@ -163,22 +286,102 @@ def bar(ms, total=7 * 86400000, n=10):
     return "▰" * f + "▱" * (n - f)
 
 
+def details(chain, st, a):
+    """the full status block used by node cards and daily reports"""
+    if not st:
+        return "<i>status not available right now</i>"
+    if chain == "redbelly":
+        sync = ("❌ not reachable" if st.get("height") is None else "✅ in sync" if (st.get("behind") or 0) <= 20 else f"⏳ {st['behind']} blocks behind")
+        paid = ""
+        if st.get("role") == "candidate" and st.get("queue") and st.get("limit"):
+            paid = " · in the paid set" if st["queue"] <= st["limit"] else " · outside the paid set"
+        cert = "" if st.get("cert") is None else f"\n🔐 TLS cert:  <b>{st['cert']} days</b> left"
+        qtxt = f" · queue #{st['queue']}" if st.get("queue") else ""
+        return (f"👑 Role:  <b>{e(str(st.get('role')))}</b>{qtxt}{paid}\n"
+                f"🔗 Chain block:  <b>{num(st.get('tip'), 0)}</b>\n🖥 Node block:  <b>{num(st.get('height'), 0)}</b>\n🔄 Sync:  {sync}{cert}\n\n"
+                f"💎 Stake:  <b>{num(st.get('stake'))}</b> RBNT\n💵 Withdrawable:  <b>{num(st.get('withdrawable'))}</b> RBNT\n"
+                f"💰 Rewards credited:  <b>{num(st.get('owed'))}</b> RBNT\n🔏 Signing balance:  <b>{num(st.get('signer_bal'), 4)}</b> RBNT\n"
+                f"💸 Node address balance:  <b>{num(st.get('node_bal'), 4)}</b> RBNT\n\n"
+                f"🚨 Jailings:  <b>{st.get('jailings') or 0}/5</b> · ⚠️ Faulty:  <b>{st.get('faulty') or 0}/5</b>")
+    if chain == "humanode":
+        out = []
+        if st.get("exp"):
+            ms = st["exp"] - time.time() * 1000
+            out.append(f"🧬 Bioauth:  {bar(ms)} <b>{left(st['exp'])}</b>\n⏰ Expires:  <b>{time.strftime('%d %b · %H:%M UTC', time.gmtime(st['exp'] / 1000))}</b>")
+        out.append(f"🛡 In set:  <b>{'yes' if st.get('in_set') else 'no'}</b>{' · ⚠️ disabled' if st.get('disabled') else ''}\n⛏ Blocks last hour:  <b>{st.get('blocks_1h') if st.get('blocks_1h') is not None else '—'}</b>")
+        if st.get("cycle"):
+            est = f" · est. <b>{num(st.get('est'), 1)}</b> HMND" if st.get("est") else ""
+            out.append(f"📅 Cycle #{st['cycle']}:  <b>{st.get('pass') or 0}/42</b> epochs passed{est}")
+        lc = st.get("last_cycle")
+        if lc:
+            pay = "✅ paid" if lc.get("paid") else f"⏳ multisig {lc.get('approvals')}/{lc.get('threshold')}" if lc.get("pending") else "🕓 not paid yet"
+            out.append(f"🏁 Last cycle #{lc['n']}:  {'✅ eligible' if lc.get('eligible') else '❌ not eligible'} · {lc.get('pass')}/42"
+                       + (f" · ~{num(lc.get('reward'), 1)} HMND" if lc.get("eligible") and lc.get("reward") else "") + f"\n💰 Payout:  {pay}")
+        return "\n".join(out)
+    miss = "—" if st.get("missed") is None else f"{st['missed']}" + (f" of last {st['window']:,}" if st.get("window") else "")
+    return (f"🛡 Status:  <b>{'jailed' if st.get('jailed') else 'active' if st.get('status') == 'BOND_STATUS_BONDED' else 'inactive'}</b>\n"
+            f"🏅 Rank:  <b>#{st.get('rank') or '—'}</b>" + (f" · {st['power']}% voting power" if st.get("power") else "") + "\n"
+            f"💎 Bonded:  <b>{num(st.get('tokens'), 0)}</b> L1\n💼 Commission:  <b>{st.get('commission')}%</b>\n⛔ Missed blocks:  <b>{miss}</b>")
+
+
 # ---------- what changed ----------
 def diff(chain, label, old, new):
     """returns ([(title, body)], state to keep)"""
     out, name = [], f"<b>{e(label)}</b>"
+    keep = dict(new)
+    o = old or {}
+    for k in ("w24", "w2", "unreach", "behind_on", "low_sig", "cert_warned", "noblock", "noblock_on", "miss_on", "cyc_done", "cyc_paid", "gov_since"):
+        if k in o and k not in keep:
+            keep[k] = o[k]
     if chain == "redbelly":
-        if old and old.get("role") != new.get("role"):
+        if old and o.get("role") != new.get("role"):
             icon = {"governor": "👑", "candidate": "🟢", "jailed": "🚨", "tombstoned": "⛔"}.get(new.get("role"), "ℹ️")
-            out.append((f"{icon} Role changed", f"{name} is now <b>{e(str(new.get('role')))}</b>\n<i>was {e(str(old.get('role')))}</i>"))
-        if old and (new.get("jailings") or 0) > (old.get("jailings") or 0):
+            extra = ""
+            if o.get("role") == "governor" and o.get("gov_since"):
+                extra = f"\n⏱ Governor term: <b>{(time.time() - o['gov_since']) / 3600:.1f} h</b>"
+            out.append((f"{icon} Role changed", f"{name} is now <b>{e(str(new.get('role')))}</b>\n<i>was {e(str(o.get('role')))}</i>{extra}"))
+            keep["gov_since"] = time.time() if new.get("role") == "governor" else None
+        if old and (new.get("jailings") or 0) > (o.get("jailings") or 0):
             out.append(("🚨 Node jailed", f"{name} was jailed.\nJailings: <b>{new['jailings']}/5</b>"))
-        if old and (new.get("faulty") or 0) > (old.get("faulty") or 0):
+        if old and (new.get("faulty") or 0) > (o.get("faulty") or 0):
             out.append(("⚠️ Faulty downgrade", f"{name} got a faulty downgrade.\nCount: <b>{new['faulty']}/5</b>"))
+        if new.get("host"):
+            if new.get("height") is None:
+                keep["unreach"] = (o.get("unreach") or 0) + 1
+                if keep["unreach"] == 2:
+                    out.append(("🔌 Node not reachable", f"{name} did not answer on its RPC port twice in a row.\nCheck that the node and its TLS proxy are running."))
+            else:
+                if (o.get("unreach") or 0) >= 2:
+                    out.append(("✅ Node reachable again", f"{name} answers again."))
+                keep["unreach"] = 0
+                b = new.get("behind")
+                if b is not None and b > 100 and not o.get("behind_on"):
+                    out.append(("⏳ Node falling behind", f"{name} is <b>{b:,}</b> blocks behind the chain.\nNode block: {new['height']:,} · chain: {new['tip']:,}"))
+                    keep["behind_on"] = True
+                elif b is not None and b <= 20 and o.get("behind_on"):
+                    out.append(("✅ Back in sync", f"{name} caught up with the chain."))
+                    keep["behind_on"] = False
+            cd = new.get("cert")
+            if cd is not None and cd <= 14 and o.get("cert_warned") != cd // 7:
+                out.append(("🔐 TLS certificate expiring", f"{name}: certificate expires in <b>{cd} days</b>.\nRenew it (certbot renew) before the node stops answering."))
+                keep["cert_warned"] = cd // 7
+        sb = new.get("signer_bal")
+        if sb is not None and sb < 1 and not o.get("low_sig"):
+            out.append(("⚠️ Low signing balance", f"{name}: signing address holds only <b>{sb:.4f}</b> RBNT.\nTop it up so the node can keep signing."))
+            keep["low_sig"] = True
+        elif sb is not None and sb >= 1:
+            keep["low_sig"] = False
+        if old and (new.get("owed") or 0) > (o.get("owed") or 0) + 1e-9:
+            out.append(("💰 Rewards credited", f"{name} received <b>+{new['owed'] - (o.get('owed') or 0):,.4f}</b> RBNT\nCredited total: <b>{new['owed']:,.4f}</b> RBNT"))
+        lim = new.get("limit")
+        if old and lim and new.get("role") == "candidate" and o.get("queue") and new.get("queue"):
+            if o["queue"] > lim >= new["queue"]:
+                out.append(("🎯 Entered the paid set", f"{name} moved to queue <b>#{new['queue']}</b> (first {lim} are paid)."))
+            elif o["queue"] <= lim < new["queue"]:
+                out.append(("⚠️ Left the paid set", f"{name} moved to queue <b>#{new['queue']}</b> (first {lim} are paid)."))
     elif chain == "humanode":
-        exp, keep = new.get("exp"), dict(new)
-        keep["w24"], keep["w2"] = (old or {}).get("w24"), (old or {}).get("w2")
-        if old and old.get("exp") and exp and exp > old["exp"] + 3600000:
+        exp = new.get("exp")
+        if old and o.get("exp") and exp and exp > o["exp"] + 3600000:
             out.append(("✅ Bioauth renewed", f"{name}\n{bar(exp - time.time() * 1000)} <b>{left(exp)}</b> left"))
             keep["w24"] = keep["w2"] = None
         if exp:
@@ -189,20 +392,101 @@ def diff(chain, label, old, new):
             elif 2 * 3600000 < ms <= 86400000 and keep.get("w24") != exp:
                 out.append(("⏰ Bioauth reminder", f"{name}\n{bar(ms)} <b>{left(exp)}</b> left\n\nPlan your next scan."))
                 keep["w24"] = exp
-        if old and old.get("in_set") and not new.get("in_set"):
+        if old and o.get("in_set") and not new.get("in_set"):
             out.append(("⛔ Left the validator set", f"{name} is no longer in the set (bioauth expired or not bonded).\nScan again in the Humanode app."))
-        if old and not old.get("in_set") and new.get("in_set"):
+        if old and not o.get("in_set") and new.get("in_set"):
             out.append(("✅ Back in the set", f"{name} is back in the validator set."))
+        if new.get("in_set") and not new.get("disabled") and new.get("blocks_1h") == 0:
+            keep["noblock"] = (o.get("noblock") or 0) + 1
+            if keep["noblock"] == 3 and not o.get("noblock_on"):
+                out.append(("⛏ No blocks produced", f"{name} has made <b>no blocks in the last hour</b> while in the set.\nCheck that the node is running and synced."))
+                keep["noblock_on"] = True
+        elif (new.get("blocks_1h") or 0) > 0:
+            if o.get("noblock_on"):
+                out.append(("✅ Producing blocks again", f"{name} made {new['blocks_1h']} blocks in the last hour."))
+            keep["noblock"], keep["noblock_on"] = 0, False
+        if old and new.get("disabled") and not o.get("disabled"):
+            out.append(("⚠️ Validator disabled", f"{name} was disabled for this session (offline or missed heartbeats)."))
+        lc = new.get("last_cycle")
+        if lc and lc.get("n"):
+            done, paid = list(o.get("cyc_done") or []), list(o.get("cyc_paid") or [])
+            if old and lc["n"] not in done:
+                out.append((f"🏁 Cycle #{lc['n']} complete", f"{name}: {'✅ eligible' if lc.get('eligible') else '❌ not eligible'} · <b>{lc.get('pass')}/42</b> epochs"
+                            + (f"\nReward (estimate): <b>~{num(lc.get('reward'), 1)}</b> HMND" if lc.get("eligible") and lc.get("reward") else "")))
+            if lc["n"] not in done:
+                done.append(lc["n"])
+            if lc.get("paid") and lc["n"] not in paid:
+                if old and lc.get("eligible"):
+                    px = new.get("price")
+                    out.append((f"💰 Cycle #{lc['n']} paid", f"{name} received <b>{num(lc.get('reward'), 1)}</b> HMND" + (f" (≈ ${lc['reward'] * px:,.2f})" if px and lc.get("reward") else "")))
+                paid.append(lc["n"])
+            keep["cyc_done"], keep["cyc_paid"] = done[-10:], paid[-10:]
         return out, keep
     elif chain == "genesisl1":
-        if old and not old.get("jailed") and new.get("jailed"):
+        if old and not o.get("jailed") and new.get("jailed"):
             out.append(("🚨 Validator jailed", f"{name} was <b>jailed</b>."))
-        if old and old.get("jailed") and not new.get("jailed"):
+        if old and o.get("jailed") and not new.get("jailed"):
             out.append(("✅ Unjailed", f"{name} is unjailed."))
-        if old and old.get("status") != new.get("status") and not (new.get("jailed") and not old.get("jailed")):
+        if old and o.get("status") != new.get("status") and not (new.get("jailed") and not o.get("jailed")):
             st = {"BOND_STATUS_BONDED": "in the active set", "BOND_STATUS_UNBONDING": "out of the active set (unbonding)", "BOND_STATUS_UNBONDED": "unbonded"}
             out.append(("ℹ️ Set status changed", f"{name} is now {st.get(new.get('status'), e(str(new.get('status'))))}."))
-    return out, new
+        m0, m1 = o.get("missed"), new.get("missed")
+        if old and m0 is not None and m1 is not None:
+            if m1 - m0 >= 20 and not o.get("miss_on"):
+                out.append(("⛔ Missing blocks", f"{name} missed <b>{m1 - m0}</b> blocks since the last check.\nMissed in window: {m1}" + (f" of {new['window']:,}" if new.get("window") else "")))
+                keep["miss_on"] = True
+            elif m1 <= m0 and o.get("miss_on"):
+                out.append(("✅ Signing again", f"{name} stopped missing blocks."))
+                keep["miss_on"] = False
+        if old and o.get("commission") is not None and new.get("commission") != o.get("commission"):
+            out.append(("💼 Commission changed", f"{name}: <b>{o['commission']}% → {new['commission']}%</b>"))
+    return out, keep
+
+
+def daily_on(c, chat):
+    r = c.execute("SELECT daily FROM prefs WHERE chat=?", (chat,)).fetchone()
+    return bool(r and r[0])
+
+
+def daily_reports(c):
+    """one status card per node, once a day at 03:00 UTC (08:00 PKT), for chats that turned it on"""
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    if time.gmtime().tm_hour < 3 or (c.execute("SELECT v FROM kv WHERE k='daily'").fetchone() or [""])[0] == day:
+        return
+    c.execute("INSERT OR REPLACE INTO kv VALUES('daily', ?)", (day,)); c.commit()
+    cache = {}
+    for (chat,) in c.execute("SELECT chat FROM prefs WHERE daily=1").fetchall():
+        for wid, ch, a, l in c.execute("SELECT id, chain, addr, label FROM watch WHERE chat=? ORDER BY id", (chat,)).fetchall():
+            try:
+                st = state_of(ch, a, cache)
+            except Exception:
+                st = None
+            say(chat, f"📅 <b>Daily report</b>\n{LINE}\n{ICON[ch]} <b>{e(l)}</b> · {CHAINS[ch]}\n{badge(ch, st)}\n\n{details(ch, st, a)}\n\n<i>{time.strftime('%d %b %Y · %H:%M UTC', time.gmtime())}</i>",
+                kb([("🔍 Open in explorer", "url:" + link(ch, a))], [("📋 My nodes", "nodes"), ("📅 Daily report off", "daily")]))
+
+
+def gl1_proposals(c):
+    """tell everyone who watches a GenesisL1 validator about each new proposal in its voting period, once"""
+    try:
+        P = get(GL1 + "/cosmos/gov/v1beta1/proposals?proposal_status=2", 20).get("proposals", [])
+    except Exception:
+        return
+    seen = set(json.loads((c.execute("SELECT v FROM kv WHERE k='gl1props'").fetchone() or ["[]"])[0]))
+    first = not c.execute("SELECT 1 FROM kv WHERE k='gl1props'").fetchone()
+    chats = [r[0] for r in c.execute("SELECT DISTINCT chat FROM watch WHERE chain='genesisl1'").fetchall()]
+    for p in P:
+        pid = str(p.get("proposal_id"))
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if first:
+            continue
+        title = (p.get("content") or {}).get("title") or f"Proposal #{pid}"
+        end = p.get("voting_end_time", "")[:16].replace("T", " ")
+        for chat in chats:
+            say(chat, f"🗳 <b>New GenesisL1 proposal #{pid}</b>\n{LINE}\n<b>{e(title)}</b>\n\n⏳ Voting ends: <b>{e(end)} UTC</b>\n\nValidators: don't forget to vote.",
+                kb([("🔍 Open in explorer", "url:" + EXPLORER + "/genesisl1/governance")]))
+    c.execute("INSERT OR REPLACE INTO kv VALUES('gl1props', ?)", (json.dumps(sorted(seen)[-200:]),)); c.commit()
 
 
 def alert_card(chain, wid, addr, title, body):
@@ -236,7 +520,8 @@ def home(c, chat, first=None):
             f"⏱ Checked every {CHECK // 60} min · 🔒 public chain data only")
     return text, kb([("➕ Redbelly", "add:redbelly"), ("➕ Humanode", "add:humanode"), ("➕ GenesisL1", "add:genesisl1")],
                     [("📋 My nodes", "nodes"), ("📊 Network status", "net")],
-                    [("🔔 What you get", "what"), ("❓ Help", "help")],
+                    [("🔔 What you get", "what"), (f"📅 Daily report: {'ON' if daily_on(c, chat) else 'OFF'}", "daily")],
+                    [("❓ Help", "help")],
                     [("🔍 Explorer", "url:" + EXPLORER + "/"), ("🌐 Website", "url:" + SITE)],
                     [("🔄 Refresh", "home")])
 
@@ -259,15 +544,8 @@ def node_screen(c, chat, wid):
         st = state_of(ch, a)
     except Exception:
         st = None
-    det = ""
-    if st and ch == "redbelly":
-        det = f"Role: <b>{e(str(st.get('role')))}</b>\nQueue: <b>{st.get('queue') or '—'}</b>\nJailings: <b>{st.get('jailings') or 0}/5</b> · Faulty: <b>{st.get('faulty') or 0}/5</b>"
-    elif st and ch == "humanode" and st.get("exp"):
-        ms = st["exp"] - time.time() * 1000
-        det = f"Bioauth: {bar(ms)} <b>{left(st['exp'])}</b>\nExpires: <b>{time.strftime('%d %b · %H:%M UTC', time.gmtime(st['exp'] / 1000))}</b>"
-    elif st and ch == "genesisl1":
-        det = f"Moniker: <b>{e(st.get('moniker') or '—')}</b>\nJailed: <b>{'yes' if st.get('jailed') else 'no'}</b>"
-    text = f"{ICON[ch]} <b>{e(l)}</b>\n{LINE}\n{CHAINS[ch]} · <code>{e(a)}</code>\n\n{badge(ch, st)}\n{det}\n\n<i>live · {time.strftime('%H:%M UTC', time.gmtime())}</i>"
+    text = (f"{ICON[ch]} <b>{e(l)}</b>\n{LINE}\n{CHAINS[ch]} · <code>{e(a)}</code>\n\n{badge(ch, st)}\n\n{details(ch, st, a)}"
+            f"\n\n<i>live · {time.strftime('%d %b · %H:%M UTC', time.gmtime())}</i>")
     return text, kb([("🔍 Open in explorer", "url:" + link(ch, a))], [("🔄 Refresh", f"node:{wid}"), ("🗑 Remove", f"rm:{wid}")], [("⬅️ My nodes", "nodes")])
 
 
@@ -296,9 +574,16 @@ def net_screen():
 
 
 WHAT = (f"🔔 <b>What you get</b>\n{LINE}\n"
-        "🔴 <b>Redbelly</b>\n      👑 became governor / back to candidate\n      🚨 jailed · ⛔ tombstoned\n      ⚠️ faulty downgrades\n\n"
-        "🧬 <b>Humanode</b>\n      ⏰ bioauth 1 day before expiry\n      🚨 bioauth 2 hours before expiry\n      ✅ renewed · ⛔ left the set\n\n"
-        "🔷 <b>GenesisL1</b>\n      🚨 jailed · ✅ unjailed\n      ℹ️ joined / left the active set\n\n"
+        "🔴 <b>Redbelly</b>\n"
+        "      👑 governor / candidate changes (with term length)\n      🚨 jailed · ⛔ tombstoned · ⚠️ faulty downgrades\n"
+        "      🔌 node RPC not reachable · ⏳ falling behind\n      🔐 TLS certificate expiring · ⚠️ low signing balance\n"
+        "      💰 rewards credited · 🎯 in / out of the paid set\n\n"
+        "🧬 <b>Humanode</b>\n"
+        "      ⏰ bioauth 1 day and 🚨 2 hours before expiry\n      ✅ renewed · ⛔ left / back in the set\n"
+        "      ⛏ no blocks for an hour · ⚠️ disabled\n      🏁 cycle result · 💰 cycle paid\n\n"
+        "🔷 <b>GenesisL1</b>\n"
+        "      🚨 jailed · ✅ unjailed · ℹ️ active set changes\n      ⛔ missing blocks · 💼 commission changes\n      🗳 new governance proposals\n\n"
+        "📅 <b>Daily report</b> (optional): a full status card for each node every morning.\n"
         "<i>Every alert links to your node in the explorer.</i>")
 HELP = (f"❓ <b>Help</b>\n{LINE}\n"
         "Tap <b>➕</b> on the home screen and send your node's address, or use commands:\n\n"
@@ -338,14 +623,15 @@ def add(c, chat, chain, q):
     except Exception as x:
         log("add failed", chain, type(x).__name__)
         return bad("Could not read that right now. Try again in a minute.")
-    _, keep = diff(chain, label, None, st)
+    warn, keep = diff(chain, label, None, st)
     try:
         c.execute("INSERT INTO watch(chat, chain, addr, label, state, added) VALUES(?,?,?,?,?,?)", (chat, chain, a, label, json.dumps(keep), int(time.time())))
         c.commit()
     except sqlite3.IntegrityError:
         return say(chat, f"ℹ️ You already watch <b>{e(label)}</b>.", kb([("📋 My nodes", "nodes")]))
     wid = c.execute("SELECT id FROM watch WHERE chat=? AND chain=? AND addr=?", (chat, chain, a)).fetchone()[0]
-    say(chat, f"✅ <b>Now watching</b>\n{LINE}\n{ICON[chain]} <b>{e(label)}</b> · {CHAINS[chain]}\n{badge(chain, st)}\n\n<i>I will message you the moment it changes.</i>",
+    heads = ("\n\n⚠️ <b>Heads-up</b>\n" + "\n".join(f"• {t}" for t, _ in warn)) if warn else ""
+    say(chat, f"✅ <b>Now watching</b>\n{LINE}\n{ICON[chain]} <b>{e(label)}</b> · {CHAINS[chain]}\n{badge(chain, st)}{heads}\n\n<i>I will message you the moment it changes. Tap 📋 My nodes for the full status.</i>",
         kb([("🔍 Open in explorer", "url:" + link(chain, a))], [("📋 My nodes", "nodes"), ("➕ Add another", "addmenu")], [("🏠 Home", "home")]))
 
 
@@ -363,6 +649,14 @@ def on_callback(c, q):
         return edit(chat, mid, *node_screen(c, chat, int(d[5:])))
     if d == "net":
         return edit(chat, mid, *net_screen())
+    if d == "daily":
+        on = not daily_on(c, chat)
+        c.execute("INSERT OR REPLACE INTO prefs(chat, daily) VALUES(?,?)", (chat, int(on))); c.commit()
+        try:
+            tg("answerCallbackQuery", callback_query_id=q["id"], text="Daily report ON: every day at 08:00 PKT (03:00 UTC)" if on else "Daily report OFF")
+        except Exception:
+            pass
+        return edit(chat, mid, *home(c, chat, q.get("from", {}).get("first_name")))
     if d == "what":
         return edit(chat, mid, WHAT, BACK)
     if d == "help":
@@ -454,10 +748,11 @@ def main():
             time.sleep(5)
         if time.time() - last >= CHECK:
             last = time.time()
-            try:
-                check_all(c)
-            except Exception as x:
-                log("check error", type(x).__name__)
+            for job in (check_all, gl1_proposals, daily_reports):
+                try:
+                    job(c)
+                except Exception as x:
+                    log(job.__name__, "error", type(x).__name__)
 
 
 if __name__ == "__main__":
