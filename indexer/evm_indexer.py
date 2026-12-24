@@ -660,7 +660,7 @@ def route(S, db, p, q):
             out["last_rotation"] = int(lr, 16) if lr and lr != "0x" else None
         return 200, out, 15
     if p == ["activity"]:
-        days = max(1, min(int(q.get("days", 30)), 90))
+        days = max(1, min(int(q.get("days", 30)), 31))
         res = activity_rows(S, days)  # built by the stats thread, never inside a request
         return (200, {"days": res}, 600) if res else (503, {"error": "activity is being computed"}, 30)
     if p == ["rhythm"]:
@@ -711,7 +711,7 @@ def stats_worker(S, dbpath, pause=0.5):
             back = int((db.execute("SELECT v FROM meta WHERE k='back'").fetchone() or [0])[0] or 0)
             now = int(time.time()); t_today = now // 86400 * 86400
             changed = False
-            for d in range(90, 0, -1):  # finished days, oldest first
+            for d in range(31, 0, -1):  # finished days, oldest first (the explorer shows 30)
                 t0 = t_today - d * 86400
                 key = time.strftime("%Y-%m-%d", time.gmtime(t0))
                 old = S.act.get(key)
