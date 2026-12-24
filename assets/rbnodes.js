@@ -145,7 +145,7 @@ export async function rbNode(ctx, a) {
     </div>
     <div class="grid2 ngrid">
       ${card(`<div class="sect row sb"><h2>Ready for early 2027</h2>${allReady ? '<span class="nchip ok">All set</span>' : '<span class="nchip warn">Action needed</span>'}</div><div class="pad">
-        <ul class="ready">${ready.map(([l, ok]) => `<li class="${ok ? 'ok' : 'no'}"><i>${ok ? '✓' : '!'}</i>${l}</li>`).join('')}</ul>
+        <ul class="ready">${ready.map(([l, ok]) => `<li class="${ok ? 'ok' : 'no'}"><i>${ok ? '✓' : '!'}</i>${l}</li>`).join('')}</ul><p class="small muted" style="margin-top:10px">Since Coogee a governor signs superblocks with its BLS key: the node's service also needs <code>--bls.privKeyFile</code> pointing to the key that matches the one registered here. Without it the node signs nothing. <a href="https://vicky-pulsican.gitbook.io/vicky_pulsican-docs/" target="_blank" rel="noopener">How to check ↗</a></p>
         <p class="small muted">From early 2027 only candidates that are put forward as governors are paid${n.pay_only_authorized ? ' (this rule is on now)' : ''}. Set the keys and put the node forward on the dApp's Governance page.</p></div>`)}
       ${card(`<div class="sect"><h2>Standing</h2></div><div class="pad"><div class="kvs">
         <div class="kv"><span>Role</span><b>${n.role === 'governor' ? 'Governor (in consensus)' : n.role === 'candidate' ? 'Candidate' : esc(n.role)}</b></div>

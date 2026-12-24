@@ -142,7 +142,8 @@ def rb_state(a, cache=None):
             cache["limit"] = None
     st = {"role": n.get("role"), "jailings": n.get("jailings"), "faulty": n.get("faulty_downgrades"), "host": n.get("host"), "queue": n.get("queue"),
           "stake": int(n.get("stake") or 0) / ONE, "withdrawable": int(n.get("withdrawable") or 0) / ONE, "owed": int(n.get("owed") or 0) / ONE,
-          "last_gov": n.get("last_governor"), "limit": cache.get("limit"), "tip": cache.get("tip")}
+          "last_gov": n.get("last_governor"), "limit": cache.get("limit"), "tip": cache.get("tip"),
+          "identity_set": n.get("identity_set"), "bls_set": n.get("bls_set"), "put_forward": n.get("authorized")}
     for k, who in (("signer_bal", n.get("signer")), ("node_bal", n.get("address"))):
         try:
             st[k] = int(get(f"{RBN}/v1/address/{who}", 15).get("balance") or 0) / ONE
@@ -297,7 +298,7 @@ def health(chain, st):
     if chain == "redbelly":
         if st.get("role") in ("jailed", "tombstoned") or st.get("p2p") is False:
             return "🔴"
-        if (st.get("behind") or 0) > 100 or (st.get("signer_bal") is not None and st["signer_bal"] < 1) or (st.get("cert") is not None and st["cert"] <= 14):
+        if st.get("bls_set") is False or st.get("identity_set") is False or st.get("put_forward") is False or (st.get("behind") or 0) > 100 or (st.get("signer_bal") is not None and st["signer_bal"] < 1) or (st.get("cert") is not None and st["cert"] <= 14):
             return "🟠"
         return "🟢"
     if chain == "humanode":
@@ -328,12 +329,14 @@ def details(chain, st, a):
             paid = " · in the paid set" if st["queue"] <= st["limit"] else " · outside the paid set"
         cert = "" if st.get("cert") is None else f"\n🔐 TLS cert:  <b>{st['cert']} days</b> left"
         qtxt = f" · queue #{st['queue']}" if st.get("queue") else ""
+        yn = lambda v: "✅" if v else "❌" if v is False else "—"
+        ready = f"\n🗳 Draw ready:  identity {yn(st.get('identity_set'))} · BLS {yn(st.get('bls_set'))} · put forward {yn(st.get('put_forward'))}"
         return (f"👑 Role:  <b>{e(str(st.get('role')))}</b>{qtxt}{paid}\n"
                 f"📡 Node:  {online}\n🔗 Chain block:  <b>{num(st.get('tip'), 0)}</b>\n🖥 Node block:  <b>{num(st.get('height'), 0) if st.get('height') is not None else '—'}</b>\n🔄 Sync:  {sync}{cert}\n\n"
                 f"💎 Stake:  <b>{num(st.get('stake'))}</b> RBNT\n💵 Withdrawable:  <b>{num(st.get('withdrawable'))}</b> RBNT\n"
                 f"💰 Rewards wallet:  <b>{num(st.get('node_bal'), 4)}</b> RBNT\n🕓 Owed, not paid yet:  <b>{num(st.get('owed'), 4)}</b> RBNT\n"
                 f"🔏 Signing balance:  <b>{num(st.get('signer_bal'), 4)}</b> RBNT\n\n"
-                f"🚨 Jailings:  <b>{st.get('jailings') or 0}/5</b> · ⚠️ Faulty:  <b>{st.get('faulty') or 0}/5</b>")
+                f"🚨 Jailings:  <b>{st.get('jailings') or 0}/5</b> · ⚠️ Faulty:  <b>{st.get('faulty') or 0}/5</b>{ready}")
     if chain == "humanode":
         out = []
         if st.get("exp"):
@@ -361,7 +364,7 @@ def diff(chain, label, old, new):
     out, name = [], f"<b>{e(label)}</b>"
     keep = dict(new)
     o = old or {}
-    for k in ("w24", "w2", "unreach", "behind_on", "low_sig", "cert_warned", "noblock", "noblock_on", "miss_on", "cyc_done", "cyc_paid", "gov_since"):
+    for k in ("ready_warned", "w24", "w2", "unreach", "behind_on", "low_sig", "cert_warned", "noblock", "noblock_on", "miss_on", "cyc_done", "cyc_paid", "gov_since"):
         if k in o and k not in keep:
             keep[k] = o[k]
     if chain == "redbelly":
@@ -372,6 +375,14 @@ def diff(chain, label, old, new):
                 extra = f"\n⏱ Governor term: <b>{(time.time() - o['gov_since']) / 3600:.1f} h</b>"
             out.append((f"{icon} Role changed", f"{name} is now <b>{e(str(new.get('role')))}</b>\n<i>was {e(str(o.get('role')))}</i>{extra}"))
             keep["gov_since"] = time.time() if new.get("role") == "governor" else None
+        missing = [x for x, ok in (("identity key", new.get("identity_set")), ("BLS key", new.get("bls_set")), ("put forward for the governor draw", new.get("put_forward"))) if ok is False]
+        if missing and o.get("ready_warned") != missing:
+            out.append(("🗳 Not ready for the governor draw", f"{name}: missing <b>{', '.join(missing)}</b>.\nOnly authorized governors are paid as candidates from early 2027. Set it in the Node Operator dApp.\n\n💡 Also check your service has <code>--bls.privKeyFile</code>: since Coogee a governor without it signs nothing."))
+            keep["ready_warned"] = missing
+        elif not missing:
+            if o.get("ready_warned"):
+                out.append(("✅ Ready for the governor draw", f"{name}: identity key, BLS key and put forward are all set."))
+            keep["ready_warned"] = None
         if old and (new.get("jailings") or 0) > (o.get("jailings") or 0):
             out.append(("🚨 Node jailed", f"{name} was jailed.\nJailings: <b>{new['jailings']}/5</b>"))
         if old and (new.get("faulty") or 0) > (o.get("faulty") or 0):
@@ -609,7 +620,7 @@ WHAT = (f"🔔 <b>What you get</b>\n{LINE}\n"
         "🔴 <b>Redbelly</b>\n"
         "      👑 governor / candidate changes (with term length)\n      🚨 jailed · ⛔ tombstoned · ⚠️ faulty downgrades\n"
         "      🔌 node RPC not reachable · ⏳ falling behind\n      🔐 TLS certificate expiring · ⚠️ low signing balance\n"
-        "      💰 rewards credited · 🎯 in / out of the paid set\n\n"
+        "      💰 rewards credited · 🎯 in / out of the paid set\n      🗳 identity / BLS key or put forward missing\n\n"
         "🧬 <b>Humanode</b>\n"
         "      ⏰ bioauth 1 day and 🚨 2 hours before expiry\n      ✅ renewed · ⛔ left / back in the set\n"
         "      ⛏ no blocks for an hour · ⚠️ disabled\n      🏁 cycle result · 💰 cycle paid\n\n"
@@ -621,6 +632,7 @@ HELP = (f"❓ <b>Help</b>\n{LINE}\n"
         "Tap <b>➕</b> on the home screen and send your node's address, or use commands:\n\n"
         "<code>/watch redbelly 0x…</code>  or a hostname\n<code>/watch humanode hm…</code>\n<code>/watch genesisl1 genesisvaloper1…</code>\n\n"
         "/nodes — your nodes\n/status — network status\n/stop — remove everything\n\n"
+        "⛓ <b>Redbelly tip:</b> since Coogee a governor signs superblocks with its BLS key. Make sure your service has <code>--bls.privKeyFile=/etc/redbelly/.blsprivkey</code> and that <code>rbbc deriveBlsPubKey</code> matches the key in the dApp. Without it the node signs nothing.\n\n"
         "🔒 Only your Telegram chat ID and the addresses you add are stored. /stop deletes them.\n"
         "Made by <b>Vicky_Pulsican</b> · independent validator.")
 BACK = kb([("⬅️ Back", "home")])
