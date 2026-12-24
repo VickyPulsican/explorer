@@ -125,7 +125,7 @@ def token_meta(node, a):
 class Indexer:
     def __init__(self, args):
         self.a = args
-        self.node = Node(args.rpc)
+        self.node = guarded(Node(args.rpc))
         self.db = sqlite3.connect(args.db, isolation_level=None, timeout=30)
         self.db.executescript(SCHEMA)
         self.stop = False
@@ -234,7 +234,8 @@ class Indexer:
                     self.store(self.fetch(nums))
                     tip = nums[-1]; self.meta("tip", tip)
                 # 2) history, within the rate budget
-                budget = 0 if time.time() < self.pause_until else int(a.rate * a.interval)
+                gov = getattr(self.node, "governor", False) is True  # GovGuard: our validator is on duty, no history now
+                budget = 0 if time.time() < self.pause_until or gov else int(a.rate * a.interval)
                 while budget > 0 and back > max(a.floor, 1) and not self.stop:
                     lo = max(back - min(a.chunk, budget), max(a.floor, 1))
                     nums = list(range(lo, back))
@@ -250,7 +251,8 @@ class Indexer:
                 if time.time() - last_log > 300:
                     total = self.db.execute("SELECT COUNT(*) FROM blocks").fetchone()[0]
                     print(f"head {head} tip {tip} history>={back} blocks {total}"
-                          f"{' (paused: node slow, ' + getattr(self, 'slow_why', '') + ')' if time.time() < self.pause_until else ''}", flush=True)
+                          f"{' (paused: node slow, ' + getattr(self, 'slow_why', '') + ')' if time.time() < self.pause_until else ''}"
+                          f"{' (history paused: our node is a governor)' if getattr(self.node, 'governor', False) is True else ''}", flush=True)
                     last_log = time.time()
             except Exception as e:
                 print(f"error: {e}", file=sys.stderr, flush=True)
@@ -360,6 +362,43 @@ def pad_addr(a):
 
 def ecall(to, data):
     return ("eth_call", [{"to": to, "data": data}, "latest"])
+
+
+class GovGuard:
+    """Keeps a Redbelly validator safe from explorer load. GUARD_ADDR (env) = our node's address. Every 2 minutes the
+    governor list is read from the public RPC; while our node is a governor every call goes to the public RPC
+    (GUARD_RPC) instead of our node, and the indexer fills no history. If the check fails we assume governor."""
+    def __init__(self, local, addr, public_url):
+        self.local, self.addr = local, addr.lower()
+        self.public = Node(public_url, timeout=20)
+        self.governor, self.checked = True, 0
+        self.refresh()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def refresh(self):
+        try:
+            gov = dec_addrs(self.public.call("eth_call", [{"to": RB_NETCFG, "data": "0xf80b5352"}, "latest"]))
+            was, self.governor = self.governor, self.addr in [g.lower() for g in gov]
+            if was != self.governor or not self.checked:
+                print(f"guard: our node is {'a GOVERNOR - explorer reads the public RPC, history paused' if self.governor else 'not a governor - explorer reads our node'}", flush=True)
+        except Exception as e:
+            if not self.governor:
+                print(f"guard: governor check failed ({e}) - playing safe, using the public RPC", flush=True)
+            self.governor = True
+        self.checked = time.time()
+
+    def loop(self):
+        while True:
+            time.sleep(120)
+            self.refresh()
+
+    def __getattr__(self, k):
+        return getattr(self.public if self.governor else self.local, k)
+
+
+def guarded(node):
+    addr = os.environ.get("GUARD_ADDR", "").strip()
+    return GovGuard(node, addr, os.environ.get("GUARD_RPC", "https://governors.mainnet.redbelly.network")) if addr else node
 
 
 def chunked_batch(node, calls, size=8, pause=0.3):
@@ -547,7 +586,7 @@ def route(S, db, p, q):
         bt = (last[0][1] - last[-1][1]) / (last[0][0] - last[-1][0]) if len(last) > 1 and last[0][0] != last[-1][0] else None
         txs = db.execute("SELECT COALESCE(SUM(txs),0) FROM daily").fetchone()[0]
         day = db.execute("SELECT txs FROM daily ORDER BY day DESC LIMIT 1 OFFSET 1").fetchone()
-        return 200, {"chain_id": int(meta.get("chain_id", 0)), "head": head, "tip": tip, "history_from": back,
+        return 200, {"chain_id": int(meta.get("chain_id", 0)), "head": head, "tip": tip, "history_from": back, "guard": (None if not hasattr(S.node, "addr") else ("governor" if S.node.governor else "normal")),
                      "history_pct": round(100 * (tip - back + 1) / max(tip, 1), 2), "block_time": bt,
                      "txs_indexed": txs, "txs_yesterday": day[0] if day else None,
                      "addresses": None, "tokens": db.execute("SELECT COUNT(*) FROM tokens").fetchone()[0],
@@ -819,7 +858,7 @@ def main():
     else:
         sqlite3.connect(a.db, timeout=30).executescript(SCHEMA)
         host, port = a.listen.rsplit(":", 1)
-        srv = Server((host, int(port)), a.db, Node(a.rpc, timeout=8), a.rps)
+        srv = Server((host, int(port)), a.db, guarded(Node(a.rpc, timeout=20)), a.rps)
         srv.metrics_url = a.metrics or None
         threading.Thread(target=lambda: rb_nodes(srv), daemon=True).start()  # warm the node list
         threading.Thread(target=stats_worker, args=(srv, a.db), daemon=True).start()
