@@ -17,7 +17,7 @@ import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens,
 import { rbNodes, rbNode } from './rbnodes.js';
 import { gl1Extras } from './gl1extra.js';
 import { encode as b32, hexToBytes } from './bech32.js';
-import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm } from './substrate.js';
+import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm, subFind } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
@@ -393,7 +393,9 @@ $('#search').onsubmit = async (e) => {
     if (/^\d+-\d+$/.test(q) || /^0x[0-9a-fA-F]{64}$/.test(q)) return go2(`#/${c.id}/tx/${q.toLowerCase()}`);
     if (/^[1-9A-HJ-NP-Za-km-z]{45,50}$/.test(q)) return go2(`#/${c.id}/account/${q}`);
     if (/^0x[0-9a-fA-F]{40}$/.test(q)) return go2(`#/${c.id}/evm/${q.toLowerCase()}`);
-    say('Type a block number, an extrinsic (block-index), a native account or a 0x EVM address.');
+    const hit = (await subFind(c, q))[0];
+    if (hit) return go2(`#/${c.id}/account/${hit.a}`);
+    say('Type a block number, an extrinsic (block-index), an account, a 0x EVM address or a validator name.');
     return;
   }
   if (c.kind === 'evm') {
@@ -449,6 +451,16 @@ $('#search').onsubmit = async (e) => {
     pagesOf(c).filter(([, n]) => n.toLowerCase().startsWith(low)).slice(0, 2)
       .forEach(([k, n, d]) => out.push({ group: 'Pages', href: `#/${c.id}/${k}`, html: `${esc(n)}`, meta: c.name, ico: icon(d, 16) }));
     items = out; sel = items.length ? 0 : -1; render();
+    if (c.kind === 'substrate' && t.length >= 2 && !/^\d+(-\d+)?$/.test(t) && !/^0x/i.test(t)) {
+      try {
+        const vs = (await subFind(c, t)).slice(0, 7);
+        if (my !== seq) return;
+        items = [...vs.map((v) => ({ group: `Validators · ${c.name}`, href: `#/${c.id}/account/${v.a}`, html: v.n ? `<b>${esc(v.n)}</b>` : `<b class="m">${esc(v.a.slice(0, 14))}…</b>`,
+          meta: v.inSet ? 'in the set' : 'not in the set now', ico: v.n ? avatar(v.n, '', 'sm') : icon('M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z', 16) })), ...out];
+        sel = items.length ? 0 : -1; render();
+      } catch {}
+      return;
+    }
     if (evm && t.length >= 2 && !/^\d+$/.test(t) && !/^0x[0-9a-f]{20,}$/i.test(t)) {
       try {
         const [nd, tk] = await Promise.all([c.nodes ? (c._nodesP ||= idx(c, '/v1/nodes').catch((e) => { c._nodesP = null; throw e; })) : null, (c._tokP ||= idx(c, '/v1/tokens?limit=200').catch(() => ({ tokens: [] })))]);

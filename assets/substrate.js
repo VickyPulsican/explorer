@@ -27,6 +27,18 @@ async function loadNames(c) {
 }
 const nameOf = (c, a) => c.names?.[a] || c.claimed?.[a] || c.telem?.[a] || null;
 const nameSrc = (c, a) => c.names?.[a] ? '' : c.claimed?.[a] ? 'name set on-chain by this address' : c.telem?.[a] ? 'node name from the network telemetry' : '';
+// search: validators by name (ours, on-chain claimed, telemetry) or address start
+export async function subFind(c, q) {
+  await loadNames(c);
+  const low = q.toLowerCase();
+  let vs = [];
+  try { vs = (await (c._valsP ||= idx(c, '/v1/validators').finally(() => setTimeout(() => (c._valsP = null), 60000)))).validators || []; } catch {}
+  const pool = new Map(vs.map((v) => [v.address, true]));
+  for (const m of [c.names, c.claimed, c.telem]) for (const a of Object.keys(m || {})) if (!pool.has(a)) pool.set(a, false);
+  return [...pool].map(([a, inSet]) => ({ a, n: nameOf(c, a), inSet }))
+    .filter((x) => (x.n || '').toLowerCase().includes(low) || x.a.toLowerCase().startsWith(low))
+    .sort((x, y) => ((y.n || '').toLowerCase().startsWith(low) - (x.n || '').toLowerCase().startsWith(low)) || (y.inSet - x.inSet));
+}
 const sinceNote = (c, s) => !s?.indexed_from || s.history_done ? '' : card(`<div class="pad small"><b>History is being filled.</b> <span class="muted">Everything from block ${fmt(s.indexed_from)} to now is indexed (${Math.min(100, (100 * (s.tip - s.indexed_from) / Math.max(s.tip, 1))).toFixed(1)}% of the chain). Older blocks are read from Humanode's archive node and appear here on their own.</span></div>`);
 const left = (ms) => { if (!ms) return null; const s = (ms - Date.now()) / 1000; if (s <= 0) return 'expired'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} d ${h} h` : `${h} h ${Math.floor(s % 3600 / 60)} m`; };
 
@@ -240,7 +252,7 @@ export async function subUptime(ctx) {
   const c = ctx.chain;
   await loadNames(c);
   ctx.main.innerHTML = `<div class="head"><div><h1>Uptime</h1><p class="sub">Blocks each ${esc(c.name)} validator made in every epoch (~4 h) of the last week. A validator that is online makes blocks; one that is in the set but makes none was offline.</p></div>
-    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-e="42">7 days</button><button type="button" role="tab" aria-selected="false" data-e="18">3 days</button><button type="button" role="tab" aria-selected="false" data-e="6">24 h</button></div></div></div>
+    <div class="row"><div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-e="42">7 days</button><button type="button" role="tab" aria-selected="false" data-e="18">3 days</button><button type="button" role="tab" aria-selected="false" data-e="6">24 h</button></div><input id="uqf" class="ufind" type="search" autocomplete="off" spellcheck="false" placeholder="Filter by name or address" aria-label="Filter validators"></div></div>
     <div id="up">${card('<div class="pad muted">Loading…</div>')}</div>
     <div class="row small muted sxlegend"><span><i class="sx ok"></i>expected share or more</span><span><i class="sx low"></i>under half</span><span><i class="sx bad"></i>in the set, no blocks</span><span><i class="sx out"></i>not in the set</span><span><i class="sx run"></i>epoch running</span></div>`;
   async function show(n) {
@@ -263,7 +275,9 @@ export async function subUptime(ctx) {
         <td><div class="sxr">${r.cells.map((v, i) => `<span class="sx ${cls(v, eps[i])}" title="epoch ${fmt(eps[i].sess)}: ${v === null ? 'not in the set' : fmt(v) + ' blocks' + (eps[i].set_size ? ' (expected ~' + Math.round(eps[i].blocks / eps[i].set_size) + ')' : '')}"></span>`).join('')}</div></td></tr>`).join('')}
       </tbody></table></div>`) + `<p class="sub">Validators with the most offline epochs first. Epochs ${fmt(eps[0].sess)}–${fmt(eps[eps.length - 1].sess)}. Rewards and weekly cycles: <a href="https://validator.crxanode.com/" target="_blank" rel="noopener">crxanode ↗</a></p>`;
   }
-  ctx.main.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { ctx.main.querySelectorAll('[data-e]').forEach((x) => x.setAttribute('aria-selected', x === b)); show(+b.dataset.e); });
+  const filt = () => { const q = ($('#uqf')?.value || '').trim().toLowerCase(); ctx.main.querySelectorAll('#up tbody tr').forEach((tr) => { const a = tr.querySelector('a'); tr.hidden = !!q && !((tr.cells[0].textContent + ' ' + (a?.title || '')).toLowerCase().includes(q)); }); };
+  $('#uqf').oninput = filt;
+  ctx.main.querySelectorAll('[data-e]').forEach((b) => b.onclick = async () => { ctx.main.querySelectorAll('[data-e]').forEach((x) => x.setAttribute('aria-selected', x === b)); await show(+b.dataset.e); filt(); });
   await show(42);
 }
 

@@ -63,11 +63,13 @@ export async function evmOverview(ctx, badge) {
       ${card(`<div class="sect row sb"><h2>Latest blocks</h2><a class="small" href="#/${c.id}/blocks">All blocks →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Height</th><th scope="col" style="width:20%" class="r">Txs</th><th scope="col" style="width:25%" class="r">Gas used</th><th scope="col" style="width:25%" class="r">Age</th></tr></thead><tbody id="eb"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table></div>`)}
       ${card(`<div class="sect row sb"><h2>Latest transactions</h2><a class="small" href="#/${c.id}/txs">All transactions →</a></div><div class="tw"><table class="t"><thead><tr><th scope="col" style="width:30%">Hash</th><th scope="col" style="width:40%">From → To</th><th scope="col" style="width:30%" class="r">Value</th></tr></thead><tbody id="et"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody></table></div>`)}
     </div>
-    <div id="daily"></div>`;
+    <div id="daily"></div>
+    ${c.nodes ? '<div id="feedist"></div>' : ''}`;
   if (c.coingecko) marketCard(c, $('#market'));
   rbPanel(ctx);
   rhythm(ctx);
   activity(ctx);
+  if (c.nodes) feeDist(ctx);
   async function tick(first) {
     try {
       const [s, b, t] = await Promise.all([status(c), idx(c, '/v1/blocks?limit=8'), idx(c, '/v1/txs?limit=8')]);
@@ -348,8 +350,8 @@ async function activity(ctx) {
 }
 
 /* ---------- Redbelly: block rhythm + fee split ---------- */
-// Official policy (vine.redbelly.network/fees-distribution): share by average daily transactions
-const FEE_TIERS = [[1e6, [30, 30, 40, 0]], [2e6, [30, 30, 40, 5]], [3e6, [25, 30, 40, 5]], [4e6, [20, 30, 45, 5]], [6e6, [15, 30, 50, 5]], [Infinity, [10, 30, 55, 5]]];
+// Official policy (vine.redbelly.network/network-fees/distribution): [Redbelly, issuers, node operators, burnt] by average daily transactions
+const FEE_TIERS = [[1e6, [30, 30, 40, 0]], [3e6, [25, 30, 40, 5]], [4e6, [20, 30, 45, 5]], [6e6, [15, 30, 50, 5]], [8e6, [10, 30, 55, 5]], [12e6, [7.5, 30, 57.5, 5]], [Infinity, [5, 30, 60, 5]]];
 const feeSplit = (avg) => FEE_TIERS.find(([lim]) => avg < lim)[1];
 const dur = (s) => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
 
@@ -393,4 +395,45 @@ async function rhythm(ctx) {
   };
   await draw(true);
   ctx.every(15000, () => draw(false));
+}
+
+/* ---------- Redbelly: where the fees go (policy split + estimate per node) ---------- */
+// Operators' share is shared by governors and paid candidates; a governor gets twice a candidate's portion (vine.redbelly.network, reconfiguration).
+async function feeDist(ctx) {
+  const c = ctx.chain, el = $('#feedist');
+  const lbl = (day) => new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const [act, nd, net] = await Promise.all([idx(c, '/v1/activity?days=30').catch(() => null), idx(c, '/v1/nodes').catch(() => null), idx(c, '/v1/network').catch(() => null)]);
+  const days = (act?.days || []).slice().sort((a, b) => (a.day < b.day ? -1 : 1));
+  if (!ctx.current() || !el || !days.length) return;
+  const px = net?.price_usd, full = days.slice(0, -1), avg = full.length ? full.reduce((t, d) => t + d.txs, 0) / full.length : days[0].txs;
+  const [rbP, issP, opP, burnP] = feeSplit(avg);
+  const G = nd?.governors ?? null, candAll = nd ? (nd.pay_only_authorized ? nd.nodes.filter((n) => n.role === 'candidate' && n.authorized).length : nd.candidates) : null;
+  const C = nd ? Math.min(candAll, nd.paid_candidate_limit || candAll) : null, W = G != null ? 2 * G + C : null;
+  const mine = nd?.nodes.find((n) => n.host === 'vickyrbnt.online');
+  const usd = (x) => px ? `<small>≈ $${(x * px).toFixed(x * px < 10 ? 2 : 0)}</small>` : '';
+  const rb = (x) => x >= 100 ? fmt(Math.round(x)) : x >= 1 ? x.toFixed(2) : x.toFixed(3);
+  const P = [['1', 'Today'], ['7', '7 days'], ['30', '30 days']];
+  const COL = { op: '#2dd4bf', rb: '#f43f5e', iss: '#60a5fa', burn: '#a3a3a3' };
+  el.innerHTML = card(`<div class="sect row sb"><div><h2>Where the fees go</h2><span class="muted small">Redbelly fee policy at ~${fmt(Math.round(avg))} transactions a day · amounts in RBNT</span></div>
+      <div class="tabs" role="tablist">${P.map(([k, l], i) => `<button type="button" role="tab" aria-selected="${i === 2}" data-fp="${k}">${l}</button>`).join('')}</div></div>
+    <div class="pad"><div class="fdgrid"><div class="fdl" id="fdl"></div><div class="fdr" id="fdr"></div></div>
+    <div class="fdbars" id="fdbars"></div><div class="row sb small muted fdax"><span>${lbl(days[0].day)}</span><span>today</span></div>
+    <p class="small muted">Shares follow Redbelly's <a href="https://vine.redbelly.network/network-fees/distribution/" target="_blank" rel="noopener">fee policy</a>. Per-node amounts are an estimate: the node operators' share is split between ${G != null ? `${fmt(G)} governors and ${fmt(C)} paid candidates` : 'governors and paid candidates'}, and a governor gets twice a candidate's portion. Jailed nodes get nothing while jailed. Real payouts can differ a little as nodes rotate during the day.</p></div>`, 'fdcard');
+  const draw = (k) => {
+    const D = k === '1' ? days.slice(-1) : days.slice(-+k), tot = D.reduce((t, d) => t + (d.fees || 0), 0);
+    const op = (tot * opP) / 100, perC = W ? op / W : null, perG = perC != null ? perC * 2 : null;
+    const row = (key, label, pct) => `<div class="fdrow"><i style="--c:${COL[key]}"></i><span>${label}<em>${pct}%</em></span><b>${rb((tot * pct) / 100)}</b>${usd((tot * pct) / 100)}</div>`;
+    $('#fdl').innerHTML = `<div class="fdtot"><small>Total fees · ${k === '1' ? 'today so far' : `last ${k} days`}</small><b>${rb(tot)} <span>RBNT</span></b>${usd(tot)}</div>
+      <div class="splitbar"><span style="flex:${opP};--c:${COL.op}"></span><span style="flex:${rbP};--c:${COL.rb}"></span><span style="flex:${issP};--c:${COL.iss}"></span>${burnP ? `<span style="flex:${burnP};--c:${COL.burn}"></span>` : ''}</div>
+      ${row('op', 'Node operators (validators)', opP)}${row('rb', 'Redbelly team', rbP)}${row('iss', 'Accredited issuers', issP)}${burnP ? row('burn', 'Burnt', burnP) : ''}`;
+    $('#fdr').innerHTML = perC == null ? '<p class="muted small">Node list not available right now.</p>' : `
+      <div class="fdnode gov"><span>👑 Each governor</span><b>${rb(perG)} <small>RBNT</small></b>${usd(perG)}<em>${fmt(G)} governors · ${(200 / W).toFixed(2)}% of the operators' share each</em></div>
+      <div class="fdnode cand"><span>Each paid candidate</span><b>${rb(perC)} <small>RBNT</small></b>${usd(perC)}<em>${fmt(C)} candidates · ${(100 / W).toFixed(2)}% each</em></div>
+      ${mine ? `<div class="fdnode me"><span>vickyrbnt.online <span class="you">Vicky_Pulsican</span></span><b>${rb(mine.role === 'governor' ? perG : perC)} <small>RBNT</small></b>${usd(mine.role === 'governor' ? perG : perC)}<em>now a ${mine.role}${mine.queue ? ` · queue #${mine.queue}` : ''}</em></div>` : ''}`;
+    const mx = Math.max(...days.map((d) => d.fees || 0), 1e-9);
+    $('#fdbars').innerHTML = days.map((d, i) => { const f = d.fees || 0, h = (f / mx) * 100, on = i >= days.length - D.length;
+      return `<span class="${on ? 'on' : ''}" title="${lbl(d.day)} · ${rb(f)} RBNT · operators ${rb((f * opP) / 100)} · Redbelly ${rb((f * rbP) / 100)}"><i style="height:${(h * opP) / 100}%;--c:${COL.op}"></i><i style="height:${(h * rbP) / 100}%;--c:${COL.rb}"></i><i style="height:${(h * issP) / 100}%;--c:${COL.iss}"></i>${burnP ? `<i style="height:${(h * burnP) / 100}%;--c:${COL.burn}"></i>` : ''}</span>`; }).join('');
+  };
+  el.querySelectorAll('[data-fp]').forEach((b) => b.onclick = () => { el.querySelectorAll('[data-fp]').forEach((x) => x.setAttribute('aria-selected', x === b)); draw(b.dataset.fp); });
+  draw('30');
 }
