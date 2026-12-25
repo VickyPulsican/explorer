@@ -617,7 +617,7 @@ def route(S, db, p, q):
     if p == ["validators"]:
         tip, head = int(meta.get("tip", 0)), int(meta.get("head", 0))
         sess_from = tip - 600  # ~1 hour of blocks
-        cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks WHERE n>? GROUP BY author", (sess_from,)).fetchall())
+        cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks NOT INDEXED WHERE n>? GROUP BY author", (sess_from,)).fetchall())  # 600 rows by rowid, not the whole author index
         # last block per validator: one index seek each (blocks_author), never a scan of the whole table on the SAN
         last = {}
         for v in snap.get("validators", []):
