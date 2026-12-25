@@ -780,7 +780,7 @@ class Api(BaseHTTPRequestHandler):
 
     def do_GET(self):
         S = self.server
-        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[-1].strip()  # last hop = Apache's view
         if not S.allow(ip):
             return self.send(429, {"error": "slow down"}, 0)
         u = urlparse(self.path)
@@ -788,17 +788,37 @@ class Api(BaseHTTPRequestHandler):
         parts = [x for x in u.path.split("/") if x]
         if parts[:1] == ["v1"]:
             parts = parts[1:]
-        try:
-            db = sqlite3.connect(f"file:{S.dbpath}?mode=ro", uri=True, timeout=5)
-            db.row_factory = sqlite3.Row
-            code, obj, cache = route(S, db, parts, q)
-            db.close()
-            self.send(code, obj, cache)
-        except ValueError as e:
-            self.send(400, {"error": str(e)}, 0)
-        except Exception as e:
-            self.send(500, {"error": "internal"}, 0)
-            print(f"api error {self.path}: {e}", file=sys.stderr, flush=True)
+        # Same question within a few seconds -> same answer from memory, and only one request computes it
+        # (the bot, the dashboard and every open explorer tab ask the same things).
+        key = u.path + "?" + u.query
+        hit = S.resp.get(key)
+        if hit and time.time() < hit[0]:
+            return self.send(*hit[1])
+        with S.key_lock(key):
+            hit = S.resp.get(key)
+            if hit and time.time() < hit[0]:
+                return self.send(*hit[1])
+            if not S.busy.acquire(timeout=8):  # the database is on the SAN: never let requests pile up
+                return self.send(503, {"error": "busy, try again"}, 0)
+            try:
+                db = sqlite3.connect(f"file:{S.dbpath}?mode=ro", uri=True, timeout=5)
+                db.row_factory = sqlite3.Row
+                try:
+                    code, obj, cache = route(S, db, parts, q)
+                finally:
+                    db.close()
+                if code == 200:
+                    S.resp[key] = (time.time() + max(5, min(int(cache or 0), 30)), (code, obj, cache))
+                    if len(S.resp) > 3000:
+                        S.resp.clear()
+                self.send(code, obj, cache)
+            except ValueError as e:
+                self.send(400, {"error": str(e)}, 0)
+            except Exception as e:
+                self.send(500, {"error": "internal"}, 0)
+                print(f"api error {self.path}: {e}", file=sys.stderr, flush=True)
+            finally:
+                S.busy.release()
 
 
 class Server(ThreadingHTTPServer):
@@ -808,6 +828,14 @@ class Server(ThreadingHTTPServer):
         super().__init__(addr, Api)
         self.dbpath, self.ws, self.rps = dbpath, ws, rps
         self.hits, self.cache, self.lock, self._sub = defaultdict(list), {}, threading.Lock(), None
+        self.busy = threading.BoundedSemaphore(6)  # at most 6 requests read the database at once
+        self.resp, self._klocks = {}, {}
+
+    def key_lock(self, key):
+        with self.lock:
+            if len(self._klocks) > 3000:
+                self._klocks.clear()
+            return self._klocks.setdefault(key, threading.Lock())
 
     def sub(self):
         from substrateinterface import SubstrateInterface
