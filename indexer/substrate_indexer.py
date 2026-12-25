@@ -618,7 +618,11 @@ def route(S, db, p, q):
         tip, head = int(meta.get("tip", 0)), int(meta.get("head", 0))
         sess_from = tip - 600  # ~1 hour of blocks
         cnt = dict(db.execute("SELECT author, COUNT(*) FROM blocks WHERE n>? GROUP BY author", (sess_from,)).fetchall())
-        last = dict(db.execute("SELECT author, MAX(n) FROM blocks GROUP BY author").fetchall())
+        # last block per validator: one index seek each (blocks_author), never a scan of the whole table on the SAN
+        last = {}
+        for v in snap.get("validators", []):
+            r = db.execute("SELECT n FROM blocks WHERE author=? ORDER BY n DESC LIMIT 1", (v.get("address"),)).fetchone()
+            last[v.get("address")] = r[0] if r else None
         # Is the last hour fully indexed? If not, "0 blocks" means "we don't know", never "the node made none".
         have = db.execute("SELECT COUNT(*) FROM blocks WHERE n>? AND n<=?", (sess_from, tip)).fetchone()[0]
         try:
