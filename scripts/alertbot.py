@@ -25,6 +25,9 @@ RBN = os.environ.get("RBN_API", "http://127.0.0.1:8790").rstrip("/")
 HMND = os.environ.get("HMND_API", "http://127.0.0.1:8791").rstrip("/")
 GL1 = os.environ.get("GL1_REST", "https://api.gl1infra.online").rstrip("/")
 CHECK = int(os.environ.get("CHECK_SEC", "300"))
+# Private ops questions ("why is Vicky busy?"): only these Telegram user ids, data from the ops dashboard on this server
+ADMINS = {int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+OPS = os.environ.get("OPS_API", "http://127.0.0.1:8795").rstrip("/")
 SITE = "https://vickypulsican.com"
 EXPLORER = "https://explorer.vickypulsican.com/#"
 MAX_WATCH = 10
@@ -719,11 +722,97 @@ def on_callback(c, q):
         return edit(chat, mid, *nodes_screen(c, chat))
 
 
+# ---------- private: why is a VPS busy? (admins only, read-only) ----------
+FRIEND = {"genesisd": "GenesisL1 node", "genesisd-rpc": "GenesisL1 RPC node", "rbbc": "Redbelly node", "humanode-peer": "Humanode node", "luxad": "LUXA node",
+          "atlasd": "Atlas node", "mucoind": "MuCoin node", "worrelld": "Worrell node", "python": "Python program (on Vicky: explorer API / indexer)", "python3": "a Python script",
+          "dockerd": "Docker", "containerd": "Docker", "apache2": "Apache (websites)", "chromium": "GenLayer webdriver", "jbd2": "disk journal", "kworker": "kernel disk work"}
+
+
+def friend(n):
+    b = re.sub(r"/.*$", "", n or "")
+    return FRIEND.get(b) or FRIEND.get(b.split("-")[0]) or b
+
+
+def mb(x):
+    return f"{x / 1e6:.1f} MB/s" if x >= 1e5 else f"{x / 1e3:.0f} KB/s"
+
+
+def diag(h, issues):
+    """Plain answer from the agent's last report: what is busy, and why."""
+    x, p = h.get("host", {}), h.get("host", {}).get("pressure", {}) or {}
+    cores, ld = x.get("cores") or 1, (x.get("load") or [0])[0]
+    mem = 100 - (x.get("mem_avail") or 0) * 100 / (x.get("mem_total") or 1)
+    io = p.get("io") or []
+    slow = [d for d in io if max(d.get("r_ms", 0), d.get("w_ms", 0)) > 50 and (d.get("r_s", 0) + d.get("w_s", 0)) > 1]
+    dw = p.get("dwait") or []; dwn = sum(c for _, c in dw)
+    tc, ti = p.get("topcpu") or [], p.get("topio") or []
+    cpu_used = sum(t["cpu"] for t in tc) / cores
+    out = [f"🖥 <b>{e(h['name'])}</b>  ·  load <b>{ld:.1f}</b> on {cores} cores  ·  CPU {x.get('cpu', 0):.0f}%  ·  RAM {mem:.0f}%"]
+    if p.get("iowait") is not None:
+        out[0] += f"  ·  waiting on disk {p['iowait']:.0f}%"
+    out.append(LINE)
+    # verdict first
+    if ld < cores * 0.8 and not slow and dwn < 3:
+        v = "✅ <b>Normal.</b> Nothing is overloaded."
+    elif slow or dwn >= 5 or (p.get("iowait") or 0) > 20:
+        d = max(slow or io or [{}], key=lambda d: max(d.get("r_ms", 0), d.get("w_ms", 0)), default={})
+        who = friend(dw[0][0]) if dw else (friend(ti[0]["name"]) if ti else "?")
+        disk = ("SAN" if d.get("mount") not in (None, "/") else "NVMe") if d else "a disk"
+        v = (f"💾 <b>The disk is the bottleneck, not the CPU.</b>\n{disk} is answering slowly"
+             + (f" ({max(d.get('r_ms', 0), d.get('w_ms', 0)):.0f} ms per request)" if d else "") + f", so work queues up and load rises."
+             + f"\nMost of the waiting is <b>{e(who)}</b>" + (f" ({dw[0][1]} threads)" if dw else "") + ".")
+    elif x.get("cpu", 0) > 85 or cpu_used > 0.85:
+        v = f"🔥 <b>The CPU is busy.</b> Biggest user: <b>{e(friend(tc[0]['name']))}</b> ({tc[0]['cpu']:.0f}% of a core)." if tc else "🔥 <b>The CPU is busy.</b>"
+    elif mem > 92:
+        v = "🧠 <b>Memory is almost full.</b> The system is swapping or dropping cache."
+    else:
+        v = "⏳ <b>Load is high but CPU and disks look fine.</b> Usually a short spike; ask again in a minute."
+    out.append(v)
+    if tc:
+        out.append("\n<b>CPU right now</b> (last minute)\n" + "\n".join(f"  • {e(friend(t['name']))} <code>{e(t['name'])}</code> {t['cpu']:.0f}%" for t in tc[:4]))
+    if io:
+        out.append("\n<b>Disks</b>\n" + "\n".join(
+            f"  • {'NVMe' if d['mount'] == '/' else 'SAN ' + e(d['mount'])}: {d['r_s']:.0f} reads/s {d['r_ms']:.0f} ms · {d['w_s']:.0f} writes/s {d['w_ms']:.0f} ms · busy {d['busy']:.0f}%"
+            + (" ⚠️" if d in slow else "") for d in io))
+    if ti:
+        out.append("\n<b>Reading / writing the most</b>\n" + "\n".join(f"  • {e(friend(t['name']))} <code>{e(t['name'])}</code> read {mb(t['read'])} · write {mb(t['write'])}" for t in ti[:3]))
+    if dw:
+        out.append("\n<b>Waiting on the disk</b>\n" + "\n".join(f"  • {e(friend(n))} <code>{e(n)}</code>: {c}" for n, c in dw))
+    mine = [i for i in issues if i.get("where") == h["name"] and i.get("level") != "info"]
+    if mine:
+        out.append("\n<b>Open on the dashboard</b>\n" + "\n".join(f"  • {'🔴' if i['level'] == 'red' else '🟠'} {e(i['what'])}" for i in mine[:6]))
+    age = int(time.time() - h.get("received", 0))
+    out.append(f"\n<i>From the agent's report {age}s ago · read-only, nothing was changed.</i>")
+    return "\n".join(out)
+
+
+def ops_answer(text):
+    try:
+        st = get(OPS + "/api/state", 15)
+    except Exception as x:
+        return f"⚠️ Cannot reach the ops dashboard on this server ({e(type(x).__name__)})."
+    hosts, issues = st.get("hosts", []), st.get("issues", [])
+    want = [h for h in hosts if h["name"].lower() in text.lower()]
+    if want:
+        return "\n\n".join(diag(h, issues) for h in want)
+    rows = []
+    for h in hosts:
+        x = h.get("host", {}); c = x.get("cores") or 1; ld = (x.get("load") or [0])[0]
+        dot = "🔴" if ld > c * 2 else "🟠" if ld > c * 0.8 else "🟢"
+        rows.append(f"{dot} <b>{e(h['name'])}</b>  load {ld:.1f}/{c}  ·  CPU {x.get('cpu', 0):.0f}%")
+    red = sum(1 for i in issues if i.get("level") == "red"); amb = sum(1 for i in issues if i.get("level") == "amber")
+    return (f"🛰 <b>Servers</b>\n{LINE}\n" + "\n".join(rows) + f"\n\nDashboard: {red} problem(s), {amb} to check."
+            + "\n\nAsk about one: <code>/why Vicky</code> or just write \"Vicky load kyun?\"")
+
+
 def on_message(c, m):
     chat, text = m["chat"]["id"], (m.get("text") or "").strip()
     first = m.get("from", {}).get("first_name")
     if not text:
         return
+    admin = m.get("from", {}).get("id") in ADMINS and m["chat"].get("type") == "private"
+    if admin and not text.startswith("/") and re.search(r"\b(load|cpu|ram|disk|san|slow|busy|kyun|kiun|why|server|servers|vps)\b", text, re.I):
+        return say(chat, ops_answer(text))
     if not text.startswith("/"):
         p = c.execute("SELECT chain, at FROM pending WHERE chat=?", (chat,)).fetchone()
         if p and time.time() - p[1] < 900:
@@ -748,6 +837,10 @@ def on_message(c, m):
         return say(chat, *net_screen())
     if cmd == "/help":
         return say(chat, HELP, BACK)
+    if cmd == "/myid":
+        return say(chat, f"Your Telegram id: <code>{m.get('from', {}).get('id')}</code>")
+    if cmd in ("/why", "/vps") and admin:
+        return say(chat, ops_answer(rest))
     if cmd == "/stop":
         c.execute("DELETE FROM watch WHERE chat=?", (chat,)); c.execute("DELETE FROM pending WHERE chat=?", (chat,)); c.commit()
         return say(chat, "🗑 <b>Everything removed.</b>\nYour chat and addresses are deleted. /start to come back.")

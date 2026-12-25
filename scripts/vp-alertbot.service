@@ -7,6 +7,7 @@ Wants=network-online.target
 User=vpalert
 Group=vpalert
 Environment=TOKEN_FILE=/etc/vp-alertbot/token DB=/var/lib/vp-alertbot/bot.db RBN_API=http://127.0.0.1:8790 HMND_API=http://127.0.0.1:8791 GL1_REST=https://api.gl1infra.online CHECK_SEC=300
+EnvironmentFile=-/etc/vp-alertbot/env
 ExecStart=/usr/bin/python3 /usr/local/bin/vp-alertbot.py
 Restart=always
 RestartSec=10
