@@ -955,3 +955,13 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .tashare{display:flex;align-items:center;justify-content:flex-end;gap:8px}.tashare i{display:block;height:6px;width:60px;max-width:60px;border-radius:999px;background:#a78bfa;opacity:.8}.tashare span{min-width:48px}
 #rw tr[hidden]{display:none}
 @media (max-width:700px){.lbr{grid-template-columns:22px 1fr 70px}.lbb{display:none}}
+/* phone: home hero stacks (picture, then title), nothing runs off the card */
+@media (max-width:600px){
+.home-hero{padding:20px;gap:14px}
+.home-hero .hero-l{flex-direction:column;align-items:flex-start;gap:14px;flex:1 1 100%;min-width:0}
+.home-hero .hero-t{min-width:0;max-width:100%}
+.home-hero .hero-t h1{font-size:clamp(26px,8vw,34px);line-height:1.08;overflow-wrap:anywhere}
+.home-hero .hero-t .sub{font-size:14px}
+.home-hero .hero-r{min-width:0;flex-direction:row;align-items:baseline;gap:8px}
+.home-hero .hero-h{font-size:30px}
+}
