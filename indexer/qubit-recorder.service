@@ -1,0 +1,21 @@
+[Unit]
+Description=Qubit recorder (saves blocks, proposers and first-seen time for the explorer)
+After=network-online.target qubit-node.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/qubit-recorder/qubit_recorder.py
+Environment=QUBIT_API=http://127.0.0.1:12400
+DynamicUser=yes
+StateDirectory=qubit-index
+Restart=always
+RestartSec=15
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
