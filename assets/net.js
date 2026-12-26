@@ -55,7 +55,7 @@ export function probe(chain) {
     let done = 0, settled = false;
     const finish = () => { if (!settled) { settled = true; resolve(state.get(chain.id)); } };
     setTimeout(() => { if (list.some((e) => e.ok)) finish(); }, 1200);
-    const viaRpc = chain.blocksVia === 'rpc', evm = chain.kind === 'evm' || chain.kind === 'substrate';
+    const viaRpc = chain.blocksVia === 'rpc', evm = chain.kind === 'evm' || chain.kind === 'substrate' || chain.kind === 'qubit';
     list.forEach((e) => {
       const url = evm ? e.idx + '/v1/status' : viaRpc ? e.rpc + '/status' : e.api + '/cosmos/base/tendermint/v1beta1/blocks/latest';
       const height = (j) => evm ? +j.tip : viaRpc ? +(j.result || j).sync_info.latest_block_height : +(j.block || j.sdk_block).header.height;
@@ -92,7 +92,7 @@ async function get(chain, kind, path) {
       last = err;
       if (err.message === 'timeout' || /CORS|offline/.test(err.message)) {
         // only the probed kind decides health; a failing other kind is marked separately
-        const probedKind = (chain.kind === 'evm' || chain.kind === 'substrate') ? 'idx' : chain.blocksVia === 'rpc' ? 'rpc' : 'api';
+        const probedKind = (chain.kind === 'evm' || chain.kind === 'substrate' || chain.kind === 'qubit') ? 'idx' : chain.blocksVia === 'rpc' ? 'rpc' : 'api';
         if (kind === probedKind) { e.ok = false; e.synced = false; } else e[kind + 'Down'] = true;
         rank(chain, h.list);
       }

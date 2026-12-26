@@ -109,5 +109,16 @@ export const CHAINS = [
       { name: 'ANODE.TEAM', rpc: 'https://worrell-2.rpc.t.anode.team', api: 'https://worrell-2.api.t.anode.team' },
     ],
   },
+  {
+    id: 'qubit', kind: 'qubit', logo: 'assets/logos/qubit.png', name: 'Qubit', short: 'QB', chainId: 'qubit-testnet-1', network: 'testnet',
+    links: { web: 'https://github.com/qubit-labs-inc/qubit-chain', x: 'https://x.com/Qubit_protocol', discord: 'https://discord.gg/QTYzNhs2M9' },
+    color: '#8b5cf6', symbol: 'QBT', decimals: 18,
+    guide: 'https://vickypulsican.com/guide.html?g=qubit-validator',
+    about: 'Qubit is a post-quantum Layer 1 in public testnet: its validators sign blocks with post-quantum keys. Data here comes from our own node through our recorder.',
+    // reads our recorder API (indexer/qubit_recorder.py), not the node
+    endpoints: [
+      { name: 'Vicky_Pulsican recorder', ours: true, idx: 'https://qbt-api.vickypulsican.com' },
+    ],
+  },
 ];
 export const chainById = (id) => CHAINS.find((c) => c.id === id);

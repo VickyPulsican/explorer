@@ -17,6 +17,7 @@ import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens,
 import { rbNodes, rbNode } from './rbnodes.js';
 import { gl1Extras } from './gl1extra.js';
 import { encode as b32, hexToBytes } from './bech32.js';
+import { qbOverview, qbBlocks, qbBlock, qbTxs, qbTx, qbAccount, qbValidators, qbBlockTime } from './qubit.js';
 import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm, subFind, subRewards, subAccounts } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
@@ -40,8 +41,9 @@ const PAGES = [
 // EVM chains have their own, shorter menu
 const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'nodes', 'endpoints'];
 const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'uptime', 'rewards', 'accounts', 'endpoints'];
-const pagesOf = (c) => c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k) && (k !== 'nodes' || c.nodes)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => !['tokens', 'nodes', 'rewards', 'accounts'].includes(k));
-const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate';
+const QB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'endpoints'];
+const pagesOf = (c) => c.kind === 'qubit' ? PAGES.filter(([k]) => QB_PAGES.includes(k)) : c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k) && (k !== 'nodes' || c.nodes)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => !['tokens', 'nodes', 'rewards', 'accounts'].includes(k));
+const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate' || c.kind === 'qubit';
 let route = { chain: CHAINS[0], page: 'overview' };
 
 function parse() {
@@ -142,7 +144,7 @@ async function renderStatus() {
   const st = !h.at ? ['wait', 'Checking'] : ok ? ['live', 'Healthy'] : any ? ['wait', 'Degraded'] : ['bad', 'Offline'];
   const next = h.at ? Math.max(0, 60 - Math.round((Date.now() - h.at) / 1000)) : null;
   let bt = '';
-  if (c.kind !== 'evm') try { bt = (await (c.kind === 'substrate' ? subBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {} // Redbelly makes blocks only on demand: no meaningful average
+  if (c.kind !== 'evm') try { bt = (await (c.kind === 'substrate' ? subBlockTime(c) : c.kind === 'qubit' ? qbBlockTime(c) : blockTime(c))).toFixed(1) + ' s'; } catch {} // Redbelly makes blocks only on demand: no meaningful average
   el.innerHTML = `<span class="dot ${st[0]}"></span><span class="ns-t"><b>${st[1]}</b></span>`;
   el.title = `${st[1]}${bt ? ` · average block ${bt}` : ''}${next !== null ? ` · next check in ${next}s` : ''}`;
 }
@@ -160,7 +162,7 @@ function renderPill() {
 function closeEpMenu() { $('#ep-pop')?.remove(); }
 function openEpMenu(refresh) {
   const c = route.chain, h = health(c), want = pinned(c), split = pinnedKind(c, 'rpc') || pinnedKind(c, 'api');
-  const list = h.list.length ? h.list : c.endpoints, idx = c.kind === 'evm' || c.kind === 'substrate';
+  const list = h.list.length ? h.list : c.endpoints, idx = indexed(c);
   const host = (u) => { try { return new URL(u).host; } catch { return '—'; } };
   const mode = (id, title, sub, on) => `<button type="button" class="epm ${on ? 'on' : ''}" data-m="${esc(id)}"><span class="radio"></span><span><b>${esc(title)}</b><small>${esc(sub)}</small></span></button>`;
   const rpcE = h.list.find((e) => e.name === pinnedKind(c, 'rpc')) || h.best, apiE = h.list.find((e) => e.name === pinnedKind(c, 'api')) || h.best;
@@ -348,6 +350,12 @@ function go() {
   const ctx = { chain: r.chain, main: main(), current: () => route === r,
     every: (ms, fn) => { const id = setInterval(() => { if (route !== r) return clearInterval(id); fn().catch(() => {}); }, ms); } };
   if (r.page === 'home') return viewHome(ctx);
+  if (r.chain.kind === 'qubit') {
+    if (r.sub === 'block') return qbBlock(ctx, r.arg);
+    if (r.sub === 'tx') return qbTx(ctx, r.arg);
+    if (r.sub === 'account' || r.sub === 'validator' || r.sub === 'address') return qbAccount(ctx, r.arg);
+    return ({ overview: () => withWatch(ctx, qbOverview(ctx, badge(r.chain, 'xl'))), blocks: () => qbBlocks(ctx), txs: () => qbTxs(ctx), validators: () => qbValidators(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+  }
   if (r.chain.kind === 'substrate') {
     if (r.sub === 'block') return subBlock(ctx, r.arg);
     if (r.sub === 'tx') return subExtrinsic(ctx, r.arg);
@@ -389,6 +397,15 @@ $('#search').onsubmit = async (e) => {
   e.preventDefault();
   const q = $('#q').value.trim(), c = route.chain;
   if (!q) return;
+  if (c.kind === 'qubit') {
+    const go2 = (h) => { location.hash = h; $('#q').value = ''; };
+    if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
+    if (/^(0x)?[0-9a-fA-F]{64}$/.test(q)) return go2(`#/${c.id}/tx/${q.replace(/^0x/, '').toLowerCase()}`);
+    if (/^0x[0-9a-fA-F]{40}$/.test(q)) return go2(`#/${c.id}/account/${q.toLowerCase()}`);
+    try { const v = (await idx(c, '/v1/validators')).validators.find((x) => (x.name || '').toLowerCase().includes(q.toLowerCase()) || x.id.startsWith(q.toLowerCase())); if (v) return go2(`#/${c.id}/account/${v.address}`); } catch {}
+    say('Type a block number, a transaction hash, a 0x address or a validator name or id.');
+    return;
+  }
   if (c.kind === 'substrate') {
     const go2 = (h) => { location.hash = h; $('#q').value = ''; };
     if (/^\d+$/.test(q)) return go2(`#/${c.id}/block/${q}`);
