@@ -5,6 +5,7 @@ After=network-online.target qubit-node.service
 [Service]
 ExecStart=/usr/bin/python3 /opt/qubit-recorder/qubit_recorder.py
 Environment=QUBIT_API=http://127.0.0.1:12400
+Environment=API_ADDR=127.0.0.1:8810
 DynamicUser=yes
 StateDirectory=qubit-index
 Restart=always

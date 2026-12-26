@@ -167,7 +167,257 @@ def run():
         time.sleep(POLL)
 
 
+# ---------------------------------------------------------------- explorer API
+# Read-only JSON for the explorer, served from the recorded database plus the
+# node's own API (balances, live validator set). Listens on 127.0.0.1 only;
+# the public site reaches it through its own proxy.
+import threading
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
+NAMES = {"40f18cd550f1b7e8": "Vicky_Pulsican"}  # names we know; set more with QUBIT_NAMES=id:name,id:name
+for pair in filter(None, os.environ.get("QUBIT_NAMES", "").split(",")):
+    k, _, v = pair.partition(":")
+    if k and v:
+        NAMES[k.strip()] = v.strip()
+SLOTS = threading.BoundedSemaphore(6)
+_cache, _cache_lock = {}, threading.Lock()
+
+
+from contextlib import contextmanager
+
+
+@contextmanager
+def ro_db():
+    path = open(os.path.join(DATA, "current")).read().strip()
+    db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def cached(key, ttl, fn):
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    val = fn()
+    with _cache_lock:
+        _cache[key] = (now, val)
+        if len(_cache) > 500:
+            for k in sorted(_cache, key=lambda k: _cache[k][0])[:250]:
+                _cache.pop(k, None)
+    return val
+
+
+def name_of(vid):
+    return NAMES.get(vid or "")
+
+
+def block_row(r):
+    return {"height": r["height"], "hash": r["hash"], "proposer": r["proposer"], "proposer_id": r["proposer_id"],
+            "proposer_name": name_of(r["proposer_id"]), "signatures": r["signatures"], "txs": r["tx_count"],
+            "seen_at": r["seen_at"]}
+
+
+def tx_row(r):
+    return {"hash": r["hash"], "height": r["height"], "idx": r["idx"], "type": r["type"], "from": r["sender"],
+            "to": r["recipient"], "amount": r["amount"], "nonce": r["nonce"], "fee_cap": r["fee_cap"], "tip": r["tip"],
+            "seen_at": r["seen_at"] if "seen_at" in r.keys() else None}
+
+
+def est_time(db, height):
+    """first-seen time, or an estimate from the nearest recorded block (5.3 s a block)"""
+    r = db.execute("SELECT height, seen_at FROM blocks WHERE seen_at IS NOT NULL ORDER BY ABS(height-?) LIMIT 1",
+                   (height,)).fetchone()
+    return None if not r else int(r["seen_at"] + (height - r["height"]) * 5300)
+
+
+def api_status():
+    node = get("/v1/status")
+    with ro_db() as db:
+        first = db.execute("SELECT MIN(height) a, MAX(height) b, COUNT(*) n FROM blocks").fetchone()
+        live = db.execute("SELECT MIN(height) FROM blocks WHERE seen_at IS NOT NULL").fetchone()[0]
+        t = db.execute("SELECT height, seen_at FROM blocks WHERE seen_at IS NOT NULL ORDER BY height DESC LIMIT 200").fetchall()
+        ntx = db.execute("SELECT COUNT(*) FROM txs").fetchone()[0]
+    avg = None
+    if len(t) > 10:
+        avg = round((t[0]["seen_at"] - t[-1]["seen_at"]) / 1000 / max(1, t[0]["height"] - t[-1]["height"]), 2)
+    vals = cached("vals", 20, lambda: get("/v1/validators"))
+    vals = vals.get("validators", vals) if isinstance(vals, dict) else vals
+    return dict(node, tip=node["height"], recorded_from=first["a"], recorded_to=first["b"], recorded_blocks=first["n"],
+                timed_from=live, transactions=ntx, avg_block_s=avg,
+                validators_active=sum(1 for v in vals if v.get("status") == "active"), validators_total=len(vals))
+
+
+def api_blocks(q):
+    limit = max(1, min(100, int(q.get("limit", ["25"])[0])))
+    before = q.get("before", [None])[0]
+    with ro_db() as db:
+        if before:
+            rows = db.execute("SELECT * FROM blocks WHERE height < ? ORDER BY height DESC LIMIT ?", (int(before), limit)).fetchall()
+        else:
+            rows = db.execute("SELECT * FROM blocks ORDER BY height DESC LIMIT ?", (limit,)).fetchall()
+        out = [block_row(r) for r in rows]
+        for b in out:
+            if b["seen_at"] is None:
+                b["est_at"] = est_time(db, b["height"])
+    return {"blocks": out}
+
+
+def api_block(h):
+    with ro_db() as db:
+        r = db.execute("SELECT * FROM blocks WHERE height=?", (h,)).fetchone()
+        if not r:
+            return None
+        b = block_row(r)
+        b.update(parent_hash=r["parent_hash"], state_root=r["state_root"], proposer_seat=r["proposer_seat"])
+        if b["seen_at"] is None:
+            b["est_at"] = est_time(db, h)
+        b["transactions"] = [tx_row(x) for x in db.execute("SELECT * FROM txs WHERE height=? ORDER BY idx", (h,))]
+    return b
+
+
+TX_SEL = "SELECT t.*, b.seen_at FROM txs t JOIN blocks b ON b.height=t.height "
+
+
+def api_txs(q):
+    limit = max(1, min(100, int(q.get("limit", ["25"])[0])))
+    before = q.get("before", [None])[0]
+    kind = q.get("type", [None])[0]
+    where, args = [], []
+    if before:
+        where.append("t.height < ?"); args.append(int(before))
+    if kind:
+        where.append("t.type = ?"); args.append(kind)
+    sql = TX_SEL + ("WHERE " + " AND ".join(where) if where else "") + " ORDER BY t.height DESC, t.idx DESC LIMIT ?"
+    with ro_db() as db:
+        return {"txs": [tx_row(r) for r in db.execute(sql, args + [limit])]}
+
+
+def api_tx(h):
+    with ro_db() as db:
+        r = db.execute(TX_SEL + "WHERE t.hash=?", (h,)).fetchone()
+        return tx_row(r) if r else None
+
+
+def api_account(addr, q):
+    limit = max(1, min(100, int(q.get("limit", ["25"])[0])))
+    before = q.get("before", [None])[0]
+    try:
+        acct = get("/v1/accounts/%s" % addr)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            return None
+        raise
+    sql = TX_SEL + "WHERE (t.sender=? OR t.recipient=?)" + (" AND t.height < ?" if before else "") + " ORDER BY t.height DESC, t.idx DESC LIMIT ?"
+    args = [addr, addr] + ([int(before)] if before else []) + [limit]
+    with ro_db() as db:
+        txs = [tx_row(r) for r in db.execute(sql, args)]
+        vk = db.execute("SELECT id FROM validator_keys WHERE address=?", (addr,)).fetchone()
+    acct = dict(acct, address=addr, txs=txs, validator_id=vk["id"] if vk else None, name=name_of(vk["id"]) if vk else None)
+    return acct
+
+
+def api_validators():
+    vals = get("/v1/validators")
+    vals = vals.get("validators", vals) if isinstance(vals, dict) else vals
+    with ro_db() as db:
+        tip = db.execute("SELECT MAX(height) FROM blocks").fetchone()[0] or 0
+        stats = {}
+        for span, key in ((700, "blocks_1h"), (16300, "blocks_24h")):
+            for r in db.execute("SELECT proposer_id, COUNT(*) n FROM blocks WHERE height > ? AND proposer_id IS NOT NULL GROUP BY proposer_id", (tip - span,)):
+                stats.setdefault(r["proposer_id"], {})[key] = r["n"]
+        for r in db.execute("SELECT proposer_id, MAX(height) h, COUNT(*) n FROM blocks WHERE proposer_id IS NOT NULL GROUP BY proposer_id"):
+            s = stats.setdefault(r["proposer_id"], {})
+            s["last_block"], s["blocks_total"] = r["h"], r["n"]
+    out = []
+    for v in vals:
+        s = stats.get(v.get("id"), {})
+        out.append(dict({k: v.get(k) for k in ("id", "address", "status", "seat", "voting_power", "bonded", "unbonding", "missed_blocks")},
+                        name=name_of(v.get("id")), blocks_1h=s.get("blocks_1h", 0), blocks_24h=s.get("blocks_24h", 0),
+                        blocks_total=s.get("blocks_total", 0), last_block=s.get("last_block")))
+    out.sort(key=lambda v: (v["status"] != "active", -int(v["bonded"] or 0)))
+    return {"tip": tip, "validators": out}
+
+
+def api_daily():
+    with ro_db() as db:
+        rows = db.execute("SELECT strftime('%Y-%m-%d', seen_at/1000, 'unixepoch') d, COUNT(*) blocks, SUM(tx_count) txs "
+                          "FROM blocks WHERE seen_at IS NOT NULL GROUP BY d ORDER BY d DESC LIMIT 90").fetchall()
+    return {"days": [{"day": r["d"], "blocks": r["blocks"], "txs": r["txs"]} for r in rows]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "qubit-explorer"
+    sys_version = ""
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, obj, ttl=0):
+        body = json.dumps(obj, separators=(",", ":")).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "public, max-age=%d" % ttl if ttl else "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not SLOTS.acquire(timeout=5):
+            return self.send(503, {"error": "busy"})
+        try:
+            u = urlparse(self.path)
+            p, q = u.path.rstrip("/"), parse_qs(u.query)
+            parts = p.split("/")[1:]
+            if parts[:1] != ["v1"]:
+                return self.send(404, {"error": "not found"})
+            r = parts[1:]
+            if r == ["status"]:
+                return self.send(200, cached("status", 2, api_status))
+            if r == ["blocks"]:
+                return self.send(200, cached(u.query + "b", 2, lambda: api_blocks(q)))
+            if len(r) == 2 and r[0] == "blocks" and r[1].isdigit():
+                b = api_block(int(r[1]))
+                return self.send(200, b, 3600) if b else self.send(404, {"error": "block not recorded"})
+            if r == ["txs"]:
+                return self.send(200, cached(u.query + "t", 3, lambda: api_txs(q)))
+            if len(r) == 2 and r[0] == "txs":
+                t = api_tx(r[1].lower())
+                return self.send(200, t, 3600) if t else self.send(404, {"error": "transaction not found"})
+            if len(r) == 2 and r[0] == "accounts" and len(r[1]) <= 130:
+                a = api_account(r[1], q)
+                return self.send(200, a) if a else self.send(404, {"error": "not an address"})
+            if r == ["validators"]:
+                return self.send(200, cached("vals_full", 10, api_validators))
+            if r == ["daily"]:
+                return self.send(200, cached("daily", 300, api_daily))
+            return self.send(404, {"error": "not found"})
+        except (ValueError, KeyError) as e:
+            return self.send(400, {"error": "bad request"})
+        except Exception as e:
+            log("api error:", repr(e))
+            return self.send(500, {"error": "temporarily unavailable"})
+        finally:
+            SLOTS.release()
+
+
+def serve_api(addr):
+    host, _, port = addr.rpartition(":")
+    srv = ThreadingHTTPServer((host or "127.0.0.1", int(port)), Handler)
+    srv.daemon_threads = True
+    log("explorer API on", addr)
+    srv.serve_forever()
+
+
 if __name__ == "__main__":
+    if os.environ.get("API_ADDR"):
+        threading.Thread(target=serve_api, args=(os.environ["API_ADDR"],), daemon=True).start()
     while True:
         try:
             run()
