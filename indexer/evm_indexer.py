@@ -511,6 +511,88 @@ def rb_node(S, a):
     return S.cached(("rbnode", a), 120, build)
 
 
+# ---- Redbelly: what each node really earns. Every 30 min the stake of every node is recorded; since 15 Dec 2026
+# rewards are added to the stake every few minutes, so the stake's growth IS the node's income (deposits and
+# withdrawals are recognised and left out). Kept in <db>-stakes.db (30 days).
+def stakes_path(dbpath):
+    return (dbpath[:-3] if dbpath.endswith(".db") else dbpath) + "-stakes.db"
+
+
+def stake_worker(S, dbpath, every=1800):
+    db = sqlite3.connect(stakes_path(dbpath), timeout=30)
+    db.execute("CREATE TABLE IF NOT EXISTS snap(t INTEGER, addr TEXT, role TEXT, stake REAL, bonus REAL, PRIMARY KEY(t, addr))")
+    db.commit()
+    time.sleep(60)  # let the node list load first
+    while True:
+        try:
+            g = rb_nodes(S)
+            if g and g.get("nodes"):
+                ns = [n for n in g["nodes"] if n.get("address")]
+                calls = []
+                for n in ns:
+                    calls += [ecall(RB_STAKING, "0x70a08231" + pad_addr(n["address"])), ecall(RB_RWITHDRAW, "0xceb09448" + pad_addr(n["address"]))]
+                res = chunked_batch(S.node, calls, size=10, pause=0.5)
+                t = int(time.time())
+                rows = []
+                for i, n in enumerate(ns):
+                    bal, bon = res[2 * i], res[2 * i + 1]
+                    if not bal:
+                        continue
+                    rows.append((t, n["address"], n.get("role"), int(bal, 16) / 1e18, (int(_w(bon)[0], 16) / 1e18) if bon else 0.0))
+                db.executemany("INSERT OR REPLACE INTO snap VALUES(?,?,?,?,?)", rows)
+                db.execute("DELETE FROM snap WHERE t < ?", (t - 30 * 86400,))
+                db.commit()
+                print(f"stakes: recorded {len(rows)} nodes", flush=True)
+        except Exception as e:
+            print(f"stake worker: {e}", file=sys.stderr, flush=True)
+        time.sleep(every)
+
+
+def earnings(S, dbpath):
+    def build():
+        try:
+            db = sqlite3.connect(f"file:{stakes_path(dbpath)}?mode=ro", uri=True, timeout=10)
+            rows = db.execute("SELECT t, addr, role, stake, bonus FROM snap WHERE t > ? ORDER BY addr, t", (int(time.time()) - 7 * 86400,)).fetchall()
+            db.close()
+        except Exception:
+            rows = []
+        g = rb_nodes(S) or {"nodes": []}
+        info = {n["address"]: n for n in g["nodes"]}
+        by = defaultdict(list)
+        for r in rows:
+            by[r[1]].append(r)
+        now, out = time.time(), []
+        first = min((r[0] for r in rows), default=None)
+        for a, L in by.items():
+            ups = [L[i + 1][3] - L[i][3] for i in range(len(L) - 1) if 0 < L[i + 1][3] - L[i][3]]
+            med = sorted(ups)[len(ups) // 2] if ups else 0
+            got = hrs = got24 = hrs24 = 0.0
+            dep = wd = 0.0
+            for x, y in zip(L, L[1:]):
+                dt = (y[0] - x[0]) / 3600
+                if dt <= 0 or dt > 2:
+                    continue
+                d = y[3] - x[3]
+                if d < 0:
+                    wd += -d; continue  # withdrawal: not income
+                if med and d > max(50, med * 6):
+                    dep += d; continue  # a deposit, not income
+                got += d; hrs += dt
+                if y[0] > now - 86400:
+                    got24 += d; hrs24 += dt
+            n, last = info.get(a, {}), L[-1]
+            out.append({"address": a, "host": n.get("host", ""), "id": n.get("id"), "role": n.get("role") or last[2],
+                        "queue": n.get("queue"), "authorized": n.get("authorized"), "stake": round(last[3], 2), "redbelly_bonus": round(last[4], 2),
+                        "self_funded": last[4] == 0, "per_day": round(got / hrs * 24, 4) if hrs >= 2 else None,
+                        "earned_24h": round(got24, 4) if hrs24 >= 20 else None, "hours": round(hrs, 1), "deposits": round(dep, 2), "withdrawals": round(wd, 2)})
+        cands = sorted(x["per_day"] for x in out if x["role"] == "candidate" and x["per_day"] and x["stake"] < 110_000)
+        govs = sorted(x["per_day"] for x in out if x["role"] == "governor" and x["per_day"] and x["stake"] < 110_000)
+        mid = lambda v: v[len(v) // 2] if v else None
+        return {"since": first, "hours": round((now - first) / 3600, 1) if first else 0, "nodes": out,
+                "baseline": {"candidate_100k": mid(cands), "governor_100k": mid(govs)}, "max_counted": 1_000_000}
+    return S.cached(("earnings",), 300, build)
+
+
 class Api(BaseHTTPRequestHandler):
     server_version = "evm-api"
     sys_version = ""
@@ -713,6 +795,8 @@ def route(S, db, p, q):
     if p == ["nodes"]:
         r = rb_nodes(S)
         return (200, r, 60) if r else (503, {"error": "node registry not available"}, 10)
+    if p == ["nodes", "earnings"]:
+        return 200, earnings(S, S.dbpath), 300
     if p[:1] == ["node"] and len(p) == 2 and is_addr(p[1]):
         r = rb_node(S, p[1].lower())
         return (200, r, 30) if r else (404, {"error": "not a registered node address"}, 60)
@@ -863,6 +947,8 @@ def main():
         srv.metrics_url = a.metrics or None
         threading.Thread(target=lambda: rb_nodes(srv), daemon=True).start()  # warm the node list
         threading.Thread(target=stats_worker, args=(srv, a.db), daemon=True).start()
+        if os.environ.get("GUARD_ADDR") or "redbelly" in a.db:  # Redbelly only: node stake history
+            threading.Thread(target=stake_worker, args=(srv, a.db), daemon=True).start()
         print(f"API on http://{a.listen}", flush=True)
         srv.serve_forever()
 

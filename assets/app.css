@@ -965,3 +965,13 @@ pre.code{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240
 .home-hero .hero-r{min-width:0;flex-direction:row;align-items:baseline;gap:8px}
 .home-hero .hero-h{font-size:30px}
 }
+
+/* Redbelly stake & earnings */
+.calc{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;padding:14px 16px;border-radius:14px;background:rgba(255,255,255,.03);border:1px solid var(--line)}
+.calc .seg{display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(255,255,255,.04)}
+.calc .seg button{border:0;background:none;color:var(--muted);padding:6px 12px;border-radius:8px;cursor:pointer;font:inherit;font-size:13px}
+.calc .seg button.on{background:var(--accent,#f43f5e);color:#fff}
+.calc input[type=range]{vertical-align:middle;width:220px;accent-color:var(--accent,#f43f5e)}
+.cout{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;width:100%}.cout b{font-size:18px}
+.calc .seg{flex-direction:row!important}.calc .seg button{width:auto!important;display:inline-block!important}
+.cout>*{display:inline-flex!important;align-items:baseline;gap:5px;width:auto!important}
