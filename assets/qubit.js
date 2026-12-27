@@ -18,7 +18,8 @@ const txl = (c, h) => `<a class="m" href="#/${c.id}/tx/${h}" title="${esc(h)}">$
 const acc = (c, a, me, name) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>`
   : name ? `<a class="who" href="#/${c.id}/account/${a}" title="${esc(a)}">${avatar(name)}${esc(name)}</a>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`;
 const prop = (c, b) => b.proposer ? acc(c, b.proposer, null, b.proposer_name || null) + (b.proposer_name ? '' : ` <span class="muted small m">${esc(b.proposer_id || '')}</span>`) : '<span class="muted small" title="The node only remembers proposers for the last two epochs">not recorded</span>';
-const kind = (t) => `<span class="chip ${t === 'transfer' ? '' : 'warn'}">${esc(t)}</span>`;
+const kind = (t) => `<span class="chip ${t === 'transfer' ? '' : 'warn'}">${esc(String(t || '').replace(/_/g, ' '))}</span>`;
+const upInfo = (u) => !u ? '' : u.proposal ? `proposal <span class="m small">${esc(String(u.proposal).slice(0, 16))}…</span>` : `v${esc(u.version ?? '?')} from block ${u.first != null ? fmt(u.first) : '?'}${u.release ? ` · release <span class="m small">${esc(String(u.release).slice(0, 12))}…</span>` : ''}`;
 const vname = (v) => v.name || v.id;
 
 const bHead = `<thead><tr><th scope="col" style="width:16%">Block</th><th scope="col" style="width:40%">Proposer</th><th scope="col" style="width:10%" class="r">Txs</th><th scope="col" style="width:12%" class="r">Signatures</th><th scope="col" style="width:22%" class="r">Age</th></tr></thead>`;
@@ -40,7 +41,7 @@ export async function qbOverview(ctx, badge) {
       ${card(`<div class="sect row sb"><h2>Validators</h2><a class="small" href="#/${c.id}/validators">All validators →</a></div><div id="qv"><div class="pad muted">Loading…</div></div>`)}
     </div>
     ${card(`<div class="sect row sb"><h2>Latest transactions</h2><a class="small" href="#/${c.id}/txs">All transactions →</a></div><div class="tw"><table class="t">${tHead}<tbody id="qt"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div>`)}
-    <div id="qn"></div>`;
+    <div id="qu"></div><div id="qn"></div>`;
   const load = async () => {
     const [s, b, v, t] = await Promise.all([idx(c, '/v1/status'), idx(c, '/v1/blocks?limit=10'), idx(c, '/v1/validators'), idx(c, '/v1/txs?limit=8')]);
     if (!ctx.current()) return;
@@ -56,10 +57,24 @@ export async function qbOverview(ctx, badge) {
     $('#qv').innerHTML = valTable(c, v.validators.slice(0, 8), true);
     $('#qt').innerHTML = t.txs.length ? t.txs.map((x) => tRow(c, x)).join('') : '<tr><td colspan="6" class="muted">No transactions recorded yet.</td></tr>';
     $('#qn').innerHTML = note(s);
+    const u = await idx(c, '/v1/upgrades').catch(() => null);
+    if (u && ctx.current()) $('#qu').innerHTML = upgradeCard(c, s, u);
     fillAvatars(ctx.main);
   };
   try { await load(); } catch (e) { ctx.main.insertAdjacentHTML('beforeend', errBox(e)); }
   ctx.every(6000, load);
+}
+
+function upgradeCard(c, s, u) {
+  const props = u.proposals || [];
+  const next = u.next_version, cur = s.protocol_version;
+  const act = u.v3_activation && s.height < u.v3_activation ? `Switch to v3 at block ${fmt(u.v3_activation)} · ${fmt(u.v3_activation - s.height)} blocks to go` : '';
+  if (!props.length && !act && !u.upgrade_required) return '';
+  const need = BigInt(u.required_power || 0);
+  const rows = props.map((p) => { const r = BigInt(p.ready_power || 0); const share = need ? Number(r * 1000n / need) / 10 : 0;
+    return `<tr><td class="m small">${esc(String(p.id).slice(0, 12))}…</td><td>v${esc(p.version)}</td><td class="r">${p.first != null ? fmt(p.first) : '—'}</td><td class="r">${fmt((p.ready_validators || []).length)}</td><td class="r">${share.toFixed(1)}%${bar(Math.min(100, share))}</td></tr>`; }).join('');
+  return card(`<div class="sect row sb"><h2>Network upgrade</h2><span class="chip">protocol v${esc(cur ?? '?')}${next && next !== cur ? ` → v${esc(next)}` : ''}</span></div><div class="pad small">${act ? `<p>${act}. Validators running the new release switch on their own.</p>` : ''}${u.upgrade_required ? '<p class="warn"><b>Our node needs a newer release for the next version.</b></p>' : ''}</div>
+    ${rows ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Proposal</th><th scope="col">Version</th><th scope="col" class="r">From block</th><th scope="col" class="r">Ready validators</th><th scope="col" class="r">Ready stake of needed</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`);
 }
 
 function valTable(c, vs, compact) {
@@ -124,7 +139,7 @@ export async function qbTx(ctx, hash) {
   try {
     const t = await idx(c, `/v1/txs/${encodeURIComponent(String(hash).replace(/^0x/i, '').toLowerCase())}`);
     ctx.main.innerHTML = `<div class="head"><div><h1>Transaction</h1><p class="sub m small">${esc(t.hash)}</p></div></div>
-      ${card(`<div class="pad">${kv('Type', kind(t.type))}${kv('Block', blk(c, t.height))}${kv('Time', full(t))}${kv('From', acc(c, t.from))}${kv('To', acc(c, t.to))}${kv('Amount', t.amount ? qbt(c, t.amount, 6) : '—')}${kv('Nonce', fmt(t.nonce ?? 0))}${kv('Max fee', qbt(c, t.fee_cap, 6))}${kv('Tip', qbt(c, t.tip, 6))}</div>`)}`;
+      ${card(`<div class="pad">${kv('Type', kind(t.type))}${kv('Block', blk(c, t.height))}${kv('Time', full(t))}${kv('From', acc(c, t.from))}${kv('To', acc(c, t.to))}${t.upgrade ? kv('Upgrade', upInfo(t.upgrade)) : ''}${kv('Amount', t.amount ? qbt(c, t.amount, 6) : '—')}${kv('Nonce', fmt(t.nonce ?? 0))}${kv('Max fee', qbt(c, t.fee_cap, 6))}${kv('Tip', qbt(c, t.tip, 6))}</div>`)}`;
     fillAvatars(ctx.main);
   } catch (e) { ctx.main.innerHTML = /404|not found/.test(e.message) ? card('<div class="pad">No recorded transaction has this hash.</div>') : errBox(e); }
 }

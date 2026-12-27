@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS blocks(
 CREATE INDEX IF NOT EXISTS blocks_prop ON blocks(proposer_id, height);
 CREATE TABLE IF NOT EXISTS txs(
   hash TEXT PRIMARY KEY, height INTEGER, idx INTEGER, type TEXT,
-  sender TEXT, recipient TEXT, amount TEXT, nonce INTEGER, fee_cap TEXT, tip TEXT);
+  sender TEXT, recipient TEXT, amount TEXT, nonce INTEGER, fee_cap TEXT, tip TEXT, upgrade TEXT);
 CREATE INDEX IF NOT EXISTS txs_height ON txs(height);
 CREATE INDEX IF NOT EXISTS txs_from ON txs(sender, height);
 CREATE INDEX IF NOT EXISTS txs_to ON txs(recipient, height);
@@ -60,6 +60,10 @@ def open_db(chain_id):
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")
     db.executescript(SCHEMA)
+    try:  # databases made before protocol v3 have no upgrade column
+        db.execute("ALTER TABLE txs ADD COLUMN upgrade TEXT")
+    except sqlite3.OperationalError:
+        pass
     db.execute("INSERT OR IGNORE INTO meta VALUES('chain_id', ?)", (chain_id,))
     db.commit()
     # small pointer file so other tools can find the current database
@@ -79,10 +83,13 @@ def save_block(db, b, seen_at, backfilled):
          b.get("proposer"), b.get("proposer_id"), b.get("proposer_seat"),
          b.get("signatures"), len(txs), seen_at, 1 if backfilled else 0))
     for i, t in enumerate(txs):
+        up = t.get("upgrade")  # v3: propose_upgrade / upgrade_ready / withdraw_readiness
         db.execute(
-            "INSERT OR IGNORE INTO txs VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO txs(hash,height,idx,type,sender,recipient,amount,nonce,fee_cap,tip,upgrade) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (t.get("hash"), b["height"], i, t.get("type"), t.get("from"), t.get("to"),
-             t.get("amount"), t.get("nonce"), t.get("fee_cap"), t.get("tip")))
+             t.get("amount"), t.get("nonce"), t.get("fee_cap"), t.get("tip"),
+             json.dumps(up, separators=(",", ":")) if up else None))
 
 
 def snapshot_validators(db, height):
@@ -226,7 +233,8 @@ def block_row(r):
 def tx_row(r):
     return {"hash": r["hash"], "height": r["height"], "idx": r["idx"], "type": r["type"], "from": r["sender"],
             "to": r["recipient"], "amount": r["amount"], "nonce": r["nonce"], "fee_cap": r["fee_cap"], "tip": r["tip"],
-            "seen_at": r["seen_at"] if "seen_at" in r.keys() else None}
+            "seen_at": r["seen_at"] if "seen_at" in r.keys() else None,
+            "upgrade": json.loads(r["upgrade"]) if "upgrade" in r.keys() and r["upgrade"] else None}
 
 
 def est_time(db, height):
@@ -395,6 +403,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, a) if a else self.send(404, {"error": "not an address"})
             if r == ["validators"]:
                 return self.send(200, cached("vals_full", 10, api_validators))
+            if r == ["upgrades"]:  # protocol v3+: proposals, readiness, next version (straight from the node)
+                try:
+                    return self.send(200, cached("upgrades", 10, lambda: get("/v1/upgrades")))
+                except urllib.error.HTTPError as e:
+                    return self.send(404, {"error": "not available on this node"})
             if r == ["daily"]:
                 return self.send(200, cached("daily", 300, api_daily))
             return self.send(404, {"error": "not found"})
