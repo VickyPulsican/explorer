@@ -17,7 +17,7 @@ import { evmOverview, evmBlocks, evmBlock, evmTxs, evmTx, evmAddress, evmTokens,
 import { rbNodes, rbNode } from './rbnodes.js';
 import { gl1Extras } from './gl1extra.js';
 import { encode as b32, hexToBytes } from './bech32.js';
-import { qbOverview, qbBlocks, qbBlock, qbTxs, qbTx, qbAccount, qbValidators, qbBlockTime } from './qubit.js';
+import { qbOverview, qbBlocks, qbBlock, qbTxs, qbTx, qbAccount, qbValidators, qbBlockTime, qbUpgrades } from './qubit.js';
 import { subOverview, subValidators, subBlocks, subBlock, subActivity, subExtrinsic, subAccount, subBlockTime, subUptime, subEvm, subFind, subRewards, subAccounts } from './substrate.js';
 
 // logos that fail to load are removed (replaces inline onerror handlers, which the CSP blocks)
@@ -41,7 +41,7 @@ const PAGES = [
 // EVM chains have their own, shorter menu
 const EVM_PAGES = ['overview', 'blocks', 'txs', 'tokens', 'nodes', 'endpoints'];
 const SUB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'uptime', 'rewards', 'accounts', 'endpoints'];
-const QB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'endpoints'];
+const QB_PAGES = ['overview', 'blocks', 'txs', 'validators', 'upgrades', 'endpoints'];
 const pagesOf = (c) => c.kind === 'qubit' ? PAGES.filter(([k]) => QB_PAGES.includes(k)) : c.kind === 'evm' ? PAGES.filter(([k]) => EVM_PAGES.includes(k) && (k !== 'nodes' || c.nodes)) : c.kind === 'substrate' ? PAGES.filter(([k]) => SUB_PAGES.includes(k)) : PAGES.filter(([k]) => !['tokens', 'nodes', 'rewards', 'accounts'].includes(k));
 const indexed = (c) => c.kind === 'evm' || c.kind === 'substrate' || c.kind === 'qubit';
 let route = { chain: CHAINS[0], page: 'overview' };
@@ -354,7 +354,7 @@ function go() {
     if (r.sub === 'block') return qbBlock(ctx, r.arg);
     if (r.sub === 'tx') return qbTx(ctx, r.arg);
     if (r.sub === 'account' || r.sub === 'validator' || r.sub === 'address') return qbAccount(ctx, r.arg);
-    return ({ overview: () => withWatch(ctx, qbOverview(ctx, badge(r.chain, 'xl'))), blocks: () => qbBlocks(ctx), txs: () => qbTxs(ctx), validators: () => qbValidators(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
+    return ({ overview: () => withWatch(ctx, qbOverview(ctx, badge(r.chain, 'xl'))), blocks: () => qbBlocks(ctx), txs: () => qbTxs(ctx), validators: () => qbValidators(ctx), upgrades: () => qbUpgrades(ctx), endpoints: viewEndpoints }[r.page] || viewSoon)();
   }
   if (r.chain.kind === 'substrate') {
     if (r.sub === 'block') return subBlock(ctx, r.arg);

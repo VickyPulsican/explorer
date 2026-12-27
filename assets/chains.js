@@ -110,7 +110,7 @@ export const CHAINS = [
     ],
   },
   {
-    id: 'qubit', kind: 'qubit', logo: 'assets/logos/qubit.png', name: 'Qubit', short: 'QB', chainId: 'qubit-testnet-1', network: 'testnet',
+    id: 'qubit', kind: 'qubit', stack: 'Post-quantum L1', ourValidatorId: '40f18cd550f1b7e8', logo: 'assets/logos/qubit.png', name: 'Qubit', short: 'QB', chainId: 'qubit-testnet-1', network: 'testnet',
     links: { web: 'https://github.com/qubit-labs-inc/qubit-chain', x: 'https://x.com/Qubit_protocol', discord: 'https://discord.gg/QTYzNhs2M9' },
     color: '#8b5cf6', symbol: 'QBT', decimals: 18,
     guide: 'https://vickypulsican.com/guide.html?g=qubit-validator',

@@ -18,7 +18,9 @@ const txl = (c, h) => `<a class="m" href="#/${c.id}/tx/${h}" title="${esc(h)}">$
 const acc = (c, a, me, name) => !a ? '<span class="muted">—</span>' : a === me ? `<span class="m">${sh(a)}</span>`
   : name ? `<a class="who" href="#/${c.id}/account/${a}" title="${esc(a)}">${avatar(name)}${esc(name)}</a>` : `<a class="m" href="#/${c.id}/account/${a}" title="${esc(a)}">${sh(a)}</a>`;
 const prop = (c, b) => b.proposer ? acc(c, b.proposer, null, b.proposer_name || null) + (b.proposer_name ? '' : ` <span class="muted small m">${esc(b.proposer_id || '')}</span>`) : '<span class="muted small" title="The node only remembers proposers for the last two epochs">not recorded</span>';
-const kind = (t) => `<span class="chip ${t === 'transfer' ? '' : 'warn'}">${esc(String(t || '').replace(/_/g, ' '))}</span>`;
+const KIND = { transfer: 'Transfer', bond: 'Bond', unbond: 'Unbond', unjail: 'Unjail', stake: 'Stake', propose_upgrade: 'Propose upgrade', upgrade_ready: 'Upgrade ready', withdraw_readiness: 'Withdraw readiness' };
+const kindName = (t) => KIND[t] || String(t || '').replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase());
+const kind = (t) => `<span class="chip ${t === 'transfer' ? '' : 'warn'}">${esc(kindName(t))}</span>`;
 const upInfo = (u) => !u ? '' : u.proposal ? `proposal <span class="m small">${esc(String(u.proposal).slice(0, 16))}…</span>` : `v${esc(u.version ?? '?')} from block ${u.first != null ? fmt(u.first) : '?'}${u.release ? ` · release <span class="m small">${esc(String(u.release).slice(0, 12))}…</span>` : ''}`;
 const vname = (v) => v.name || v.id;
 
@@ -73,7 +75,7 @@ function upgradeCard(c, s, u) {
   const need = BigInt(u.required_power || 0);
   const rows = props.map((p) => { const r = BigInt(p.ready_power || 0); const share = need ? Number(r * 1000n / need) / 10 : 0;
     return `<tr><td class="m small">${esc(String(p.id).slice(0, 12))}…</td><td>v${esc(p.version)}</td><td class="r">${p.first != null ? fmt(p.first) : '—'}</td><td class="r">${fmt((p.ready_validators || []).length)}</td><td class="r">${share.toFixed(1)}%${bar(Math.min(100, share))}</td></tr>`; }).join('');
-  return card(`<div class="sect row sb"><h2>Network upgrade</h2><span class="chip">protocol v${esc(cur ?? '?')}${next && next !== cur ? ` → v${esc(next)}` : ''}</span></div><div class="pad small">${act ? `<p>${act}. Validators running the new release switch on their own.</p>` : ''}${u.upgrade_required ? '<p class="warn"><b>Our node needs a newer release for the next version.</b></p>' : ''}</div>
+  return card(`<div class="sect row sb"><h2><a href="#/${c.id}/upgrades">Network upgrade →</a></h2><span class="chip">protocol v${esc(cur ?? '?')}${next && next !== cur ? ` → v${esc(next)}` : ''}</span></div><div class="pad small">${act ? `<p>${act}. Validators running the new release switch on their own.</p>` : ''}${u.upgrade_required ? '<p class="warn"><b>Our node needs a newer release for the next version.</b></p>' : ''}</div>
     ${rows ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Proposal</th><th scope="col">Version</th><th scope="col" class="r">From block</th><th scope="col" class="r">Ready validators</th><th scope="col" class="r">Ready stake of needed</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`);
 }
 
@@ -155,4 +157,39 @@ export async function qbAccount(ctx, a) {
       ${card(`<div class="sect"><h2>Recorded transactions</h2></div><div class="tw"><table class="t">${tHead}<tbody>${j.txs.length ? j.txs.map((t) => tRow(c, t, a)).join('') : '<tr><td colspan="6" class="muted">No transactions in our recorded history.</td></tr>'}</tbody></table></div>`)}`;
     fillAvatars(ctx.main);
   } catch (e) { ctx.main.innerHTML = /404/.test(e.message) ? card('<div class="pad">That does not look like a Qubit address.</div>') : errBox(e); }
+}
+
+export async function qbUpgrades(ctx) {
+  const c = ctx.chain;
+  ctx.main.innerHTML = `<div class="head"><div><h1>Upgrade board</h1><p class="sub">Protocol upgrades on Qubit: the scheduled switch, proposals made on chain and how much validator stake is ready for each.</p></div></div>
+    <div class="grid4" id="us">${['Protocol', 'Next switch', 'Blocks to go', 'Our node'].map((l) => stat(l, '<span class="sk"></span>', '&nbsp;')).join('')}</div><div id="ub"></div>`;
+  const load = async () => {
+    const [s, u, v] = await Promise.all([idx(c, '/v1/status'), idx(c, '/v1/upgrades'), idx(c, '/v1/validators').catch(() => ({ validators: [] }))]);
+    if (!ctx.current()) return;
+    const by = Object.fromEntries((v.validators || []).map((x) => [x.address, x]));
+    const sw = u.v3_activation && s.height < u.v3_activation ? u.v3_activation : (u.scheduled && u.scheduled.first) || null;
+    const left = sw ? sw - s.height : null, secs = left != null ? left * (s.avg_block_s || 5.3) : null;
+    const eta = secs != null ? new Date(Date.now() + secs * 1000).toLocaleString('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' PKT' : '';
+    $('#us').innerHTML = [
+      stat('Protocol', `v${esc(s.protocol_version ?? '?')}`, u.next_version && u.next_version !== s.protocol_version ? `next: v${esc(u.next_version)}` : 'current version', '', IC.s),
+      stat('Next switch', sw ? `#${fmt(sw)}` : '<span class="muted">none</span>', sw ? (u.v3_activation === sw ? 'v3 activation, fixed in the release' : 'scheduled by proposal') : 'no upgrade scheduled', '', IC.h),
+      stat('Blocks to go', left != null ? fmt(left) : '—', eta ? `about ${eta}` : '&nbsp;', '', IC.t),
+      stat('Our node', u.upgrade_required ? '<span class="bad">update needed</span>' : '<span class="ok">ready</span>', u.upgrade_required ? 'runs a release that cannot follow the next version' : 'runs a release that follows the next version', '', IC.v),
+    ].join('');
+    const need = BigInt(u.required_power || 0), total = BigInt(u.total_power || 0);
+    const props = u.proposals || [];
+    const rows = props.map((p) => {
+      const r = BigInt(p.ready_power || 0), share = need ? Number(r * 1000n / need) / 10 : 0;
+      const who = (p.ready_validators || []).map((a) => { const x = by[a]; return x ? `<a class="who" href="#/${c.id}/account/${a}">${avatar(vname(x))}${esc(vname(x))}</a>` : `<a class="m small" href="#/${c.id}/account/${a}">${sh(a)}</a>`; }).join(' ') || '<span class="muted">none yet</span>';
+      const tgt = u.proposal_target && u.proposal_target === p.id ? ' <span class="chip">target</span>' : '';
+      return `<tr><td class="m small" title="${esc(p.id)}">${esc(String(p.id).slice(0, 12))}…${tgt}</td><td>v${esc(p.version)}</td><td class="r">${p.first != null ? fmt(p.first) : '—'}</td><td>${p.proposer ? acc(c, p.proposer, null, by[p.proposer] && by[p.proposer].name) : '—'}</td><td>${who}</td><td class="r">${share.toFixed(1)}%${bar(Math.min(100, share))}</td></tr>`;
+    }).join('');
+    $('#ub').innerHTML = card(`<div class="sect row sb"><h2>Proposals</h2><span class="muted small">An upgrade is scheduled once ready stake reaches ${need ? `${units(u.required_power, 18, 0)} ${esc(c.symbol)}` : 'the threshold'}${total ? ` of ${units(u.total_power, 18, 0)} ${esc(c.symbol)} active` : ''}</span></div>
+      ${rows ? `<div class="tw"><table class="t"><thead><tr><th scope="col" style="width:14%">Proposal</th><th scope="col" style="width:8%">Version</th><th scope="col" style="width:12%" class="r">From block</th><th scope="col" style="width:18%">Proposed by</th><th scope="col" style="width:30%">Ready validators</th><th scope="col" style="width:18%" class="r">Ready stake of needed</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<div class="pad muted">No proposals yet. ${s.protocol_version < 3 ? 'On-chain proposals and validator readiness start with protocol v3.' : 'Validators propose an upgrade with a propose_upgrade transaction.'}</div>`}`)
+      + card(`<div class="pad small muted">Read live from our node through our recorder. Upgrade transactions (Propose upgrade, Upgrade ready, Withdraw readiness) also show on the <a href="#/${c.id}/txs">Transactions</a> page.</div>`);
+    fillAvatars(ctx.main);
+  };
+  try { await load(); } catch (e) { $('#ub').innerHTML = /404/.test(e.message) ? card('<div class="pad">Upgrade data is not available from our node yet.</div>') : errBox(e); }
+  ctx.every(15000, load);
 }
