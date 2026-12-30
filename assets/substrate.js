@@ -4,7 +4,7 @@ import { watchBtn, qrBtn, csvBtn, alertBtn } from './tools.js';
 import { dailyChart } from './achart.js';
 import { idx } from './net.js';
 import { $, esc, fmt, ago, card, kv, stat, bar, errBox, avatar } from './util.js';
-import { units } from './evm.js';
+import { units, histGain } from './evm.js';
 import { linksRow, marketCard } from './overview-extra.js';
 
 const IC = { h: 'M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7 12 12l8.7-5M12 22V12', t: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
@@ -39,7 +39,7 @@ export async function subFind(c, q) {
     .filter((x) => (x.n || '').toLowerCase().includes(low) || x.a.toLowerCase().startsWith(low))
     .sort((x, y) => ((y.n || '').toLowerCase().startsWith(low) - (x.n || '').toLowerCase().startsWith(low)) || (y.inSet - x.inSet));
 }
-const sinceNote = (c, s) => !s?.indexed_from || s.history_done ? '' : card(`<div class="pad small"><b>History is being filled.</b> <span class="muted">Everything from block ${fmt(s.indexed_from)} to now is indexed (${Math.min(100, (100 * (s.tip - s.indexed_from) / Math.max(s.tip, 1))).toFixed(1)}% of the chain). Older blocks are read from Humanode's archive node and appear here on their own.</span></div>`);
+const sinceNote = (c, s) => !s?.indexed_from || s.history_done ? '' : card(`<div class="pad small"><b>History is being filled.</b> <span class="muted">Everything from block ${fmt(s.indexed_from)} to now is indexed (${Math.min(100, (100 * (s.tip - s.indexed_from) / Math.max(s.tip, 1))).toFixed(1)}% of the chain). Older blocks are read from Humanode's archive node and appear here on their own.</span>${histGain({ history_progress: s.history_progress })}</div>`);
 const left = (ms) => { if (!ms) return null; const s = (ms - Date.now()) / 1000; if (s <= 0) return 'expired'; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} d ${h} h` : `${h} h ${Math.floor(s % 3600 / 60)} m`; };
 
 function valTable(c, vs, tip) {

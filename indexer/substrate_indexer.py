@@ -195,6 +195,37 @@ def arc_batch(url, calls):
     return vals
 
 
+
+def _back_log(meta_get, meta_set, v):
+    """keep a sample of the history start every 10 min for 50 h, to show how fast old history is filled"""
+    try:
+        log = json.loads(meta_get("back_log") or "[]")
+    except Exception:
+        log = []
+    now = int(time.time())
+    if log and now - log[-1][0] < 600:
+        return
+    log = [x for x in log if x[0] > now - 50 * 3600] + [[now, int(v)]]
+    meta_set("back_log", json.dumps(log, separators=(",", ":")))
+
+
+def back_progress(meta):
+    """blocks of old history indexed in the last 24 h (or as far back as the samples go) and a finish estimate"""
+    try:
+        log = json.loads(meta.get("back_log") or "[]")
+    except Exception:
+        log = []
+    back = int(meta.get("back") or 0)
+    if not log:
+        return {"gain": None, "gain_hours": 0, "eta_days": None}
+    now = int(time.time())
+    old = [x for x in log if x[0] <= now - 86400]
+    ref = old[-1] if old else log[0]
+    hours = (now - ref[0]) / 3600
+    gain = max(0, ref[1] - back)
+    rate = gain / hours if hours > 0 else 0
+    return {"gain": gain, "gain_hours": round(hours, 1), "eta_days": round(back / rate / 24, 1) if rate > 0 and back > 1 else None}
+
 class Indexer:
     def __init__(self, a):
         from substrateinterface import SubstrateInterface
@@ -212,6 +243,8 @@ class Indexer:
             r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
             return r[0] if r else None
         self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (k, str(v)))
+        if k == "back":
+            _back_log(self.meta, lambda a, b: self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (a, str(b))), v)
 
     def block(self, n, s=None, vals=None, h=None):
         s = s or self.s
@@ -604,7 +637,7 @@ def route(S, db, p, q):
         bt = (last[0][1] - last[-1][1]) / (last[0][0] - last[-1][0]) if len(last) > 1 else None
         return 200, {"chain": meta.get("chain"), "symbol": sym, "decimals": int(dec), "ss58": int(ss58),
                      "head": int(meta.get("head", 0)), "tip": int(meta.get("tip", 0)), "indexed_from": int(meta.get("back") or meta.get("from") or 0),
-                     "live_from": int(meta.get("from", 0)), "history_done": int(meta.get("back") or 0) <= 1,
+                     "live_from": int(meta.get("from", 0)), "history_done": int(meta.get("back") or 0) <= 1, "history_progress": back_progress(meta),
                      "block_time": bt, "session": snap.get("session"), "epoch": snap.get("epoch"),
                      "validators": len(snap.get("validators", [])), "bioauthed": snap.get("bioauthed"),
                      "issuance": snap.get("issuance"),

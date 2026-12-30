@@ -46,6 +46,14 @@ const xferRow = (c, x, me) => `<tr><td>${txl(c, x.hash)}</td><td>${addr(c, x.frm
 const xferHead = `<thead><tr><th scope="col" style="width:20%">Tx</th><th scope="col" style="width:18%">From</th><th scope="col" style="width:18%">To</th><th scope="col" style="width:20%" class="r">Amount</th><th scope="col" style="width:12%">Token</th><th scope="col" style="width:12%" class="r">Age</th></tr></thead>`;
 
 /* ---------- overview ---------- */
+// how much old history was filled lately: "+12,400 blocks in 24 h · ~9 days left"
+export const histGain = (s) => {
+  const g = s.history_progress;
+  if (!g || g.gain == null || !g.gain_hours) return '<br><span class="muted small">progress shows after the first hour</span>';
+  const span = g.gain_hours >= 23.5 ? '24 h' : `${Math.round(g.gain_hours)} h`;
+  return `<br><span class="small ${g.gain ? 'ok' : 'bad'}">${g.gain ? '▲ +' + fmt(g.gain) + ' blocks' : '■ no progress'} in last ${span}</span>${g.eta_days ? `<span class="muted small"> · ~${g.eta_days < 1 ? Math.round(g.eta_days * 24) + ' h' : Math.round(g.eta_days) + ' days'} to finish</span>` : ''}`;
+};
+
 export async function evmOverview(ctx, badge) {
   const c = ctx.chain;
   ctx.main.innerHTML = `
@@ -79,7 +87,7 @@ export async function evmOverview(ctx, badge) {
         stat('Block height', fmt(s.tip), 'final as soon as it is committed', '', IC.h),
         stat('Last block', b.blocks[0] ? ago(ts(b.blocks[0].ts)) : '—', 'a block is made only when there are transactions', '', IC.t),
         stat('Transactions', fmt(s.txs_indexed), s.txs_yesterday != null ? `${fmt(s.txs_yesterday)} yesterday · indexed` : 'indexed so far', '', IC.x),
-        stat('Indexed history', s.history_pct + '%', s.history_from > 1 ? `from block ${fmt(s.history_from)}` : 'complete, from block 1', bar(s.history_pct), IC.d),
+        stat('Indexed history', s.history_pct + '%', s.history_from > 1 ? `from block ${fmt(s.history_from)}${histGain(s)}` : 'complete, from block 1', bar(s.history_pct), IC.d),
       ].join('');
       if (first) $('#hist').innerHTML = historyNote(c, s);
       $('#eb').innerHTML = b.blocks.map((x) => `<tr><td>${blk(c, x.n)}</td><td class="r">${x.txc}</td><td class="r muted">${fmt(x.gas_used)}</td><td class="r muted">${ago(ts(x.ts))}</td></tr>`).join('');

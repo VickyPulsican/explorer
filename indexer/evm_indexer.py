@@ -36,6 +36,37 @@ CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY, txs INTEGER, blocks INTEG
 """
 
 # ---------------------------------------------------------------- node access
+
+def _back_log(meta_get, meta_set, v):
+    """keep a sample of the history start every 10 min for 50 h, to show how fast old history is filled"""
+    try:
+        log = json.loads(meta_get("back_log") or "[]")
+    except Exception:
+        log = []
+    now = int(time.time())
+    if log and now - log[-1][0] < 600:
+        return
+    log = [x for x in log if x[0] > now - 50 * 3600] + [[now, int(v)]]
+    meta_set("back_log", json.dumps(log, separators=(",", ":")))
+
+
+def back_progress(meta):
+    """blocks of old history indexed in the last 24 h (or as far back as the samples go) and a finish estimate"""
+    try:
+        log = json.loads(meta.get("back_log") or "[]")
+    except Exception:
+        log = []
+    back = int(meta.get("back") or 0)
+    if not log:
+        return {"gain": None, "gain_hours": 0, "eta_days": None}
+    now = int(time.time())
+    old = [x for x in log if x[0] <= now - 86400]
+    ref = old[-1] if old else log[0]
+    hours = (now - ref[0]) / 3600
+    gain = max(0, ref[1] - back)
+    rate = gain / hours if hours > 0 else 0
+    return {"gain": gain, "gain_hours": round(hours, 1), "eta_days": round(back / rate / 24, 1) if rate > 0 and back > 1 else None}
+
 class Node:
     def __init__(self, url, timeout=20):
         self.url, self.timeout, self.id = url, timeout, 0
@@ -136,6 +167,8 @@ class Indexer:
             r = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
             return r[0] if r else None
         self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (k, str(v)))
+        if k == "back":
+            _back_log(self.meta, lambda a, b: self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (a, str(b))), v)
 
     def fetch(self, nums):
         """Blocks with full transactions, plus their receipts."""
@@ -670,7 +703,7 @@ def route(S, db, p, q):
         txs = db.execute("SELECT COALESCE(SUM(txs),0) FROM daily").fetchone()[0]
         day = db.execute("SELECT txs FROM daily ORDER BY day DESC LIMIT 1 OFFSET 1").fetchone()
         return 200, {"chain_id": int(meta.get("chain_id", 0)), "head": head, "tip": tip, "history_from": back, "guard": (None if not hasattr(S.node, "addr") else ("governor" if S.node.governor else "normal")),
-                     "history_pct": round(100 * (tip - back + 1) / max(tip, 1), 2), "block_time": bt,
+                     "history_pct": round(100 * (tip - back + 1) / max(tip, 1), 2), "block_time": bt, "history_progress": back_progress(meta),
                      "txs_indexed": txs, "txs_yesterday": day[0] if day else None,
                      "addresses": None, "tokens": db.execute("SELECT COUNT(*) FROM tokens").fetchone()[0],
                      "node_seen": int(meta.get("head_seen", 0)), "now": int(time.time())}, 3
