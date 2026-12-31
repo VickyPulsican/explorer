@@ -110,6 +110,20 @@ export const CHAINS = [
     ],
   },
   {
+    id: 'qedem', stack: 'Post-quantum EVM', logo: 'assets/logos/qedem.png', name: 'Qedem', short: 'QD', chainId: 'qedem-testnet-1', network: 'testnet',
+    links: { web: 'https://qedem.org' },
+    color: '#d4a23a', denom: 'aqdm', symbol: 'QDM', decimals: 18, prefix: 'cosmos',
+    guide: 'https://vickypulsican.com/guide.html?g=qedem-validator',
+    about: 'Qedem is a Cosmos EVM chain in public testnet whose validators sign every block with ML-DSA-65, the NIST post-quantum signature standard. Testnet QDM has no value.',
+    ourValoper: 'cosmosvaloper1pqndf7vwqrkx0usyc4rgue4rddcpdhr952vq7g',
+    // Cosmos EVM: Ethereum-style keys, coin type 60, eth signing in Keplr; gas floor 10 gwei
+    keplr: { coinType: 60, gas: { low: 10000000000, average: 11250000000, high: 12656250000 }, features: ['eth-address-gen', 'eth-key-sign'], pubKeyType: '/cosmos.evm.crypto.v1.ethsecp256k1.PubKey', gasLimit: 300000 },
+    binary: 'ownershipd-pq', home: '$HOME/.qedem', service: 'qedemd',
+    endpoints: [
+      { name: 'Qedem official', rpc: 'https://rpc.qedem.net/comet', api: 'https://rpc.qedem.net/rest' },
+    ],
+  },
+  {
     id: 'qubit', kind: 'qubit', stack: 'Post-quantum L1', ourValidatorId: '40f18cd550f1b7e8', logo: 'assets/logos/qubit.png', name: 'Qubit', short: 'QB', chainId: 'qubit-testnet-1', network: 'testnet',
     links: { web: 'https://github.com/qubit-labs-inc/qubit-chain', x: 'https://x.com/Qubit_protocol', discord: 'https://discord.gg/QTYzNhs2M9' },
     color: '#8b5cf6', symbol: 'QBT', decimals: 18,
