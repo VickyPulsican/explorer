@@ -111,7 +111,7 @@ export const CHAINS = [
   },
   {
     id: 'qedem', stack: 'Post-quantum EVM', logo: 'assets/logos/qedem.png', name: 'Qedem', short: 'QD', chainId: 'qedem-testnet-1', network: 'testnet',
-    links: { web: 'https://qedem.org' },
+    links: { web: 'https://qedem.org', x: 'https://x.com/qedemnetwork', telegram: 'https://t.me/qedemnet' },
     color: '#d4a23a', denom: 'aqdm', symbol: 'QDM', decimals: 18, prefix: 'cosmos',
     guide: 'https://vickypulsican.com/guide.html?g=qedem-validator',
     about: 'Qedem is a Cosmos EVM chain in public testnet whose validators sign every block with ML-DSA-65, the NIST post-quantum signature standard. Testnet QDM has no value.',
