@@ -33,9 +33,35 @@ export function keybase(identity) {
   return p;
 }
 export const avatar = (moniker, identity, cls = '') => moniker === 'Vicky_Pulsican' ? `<span class="av pic own ${cls}" style="background-image:url(assets/avatar.png)" role="img" aria-label="Vicky_Pulsican"></span>` : `<span class="av ${cls}" data-kb="${esc(identity || '')}" style="background:${moniker === 'Vicky_Pulsican' ? '#007a60' : avatarColor(moniker)}">${esc(initials(moniker))}</span>`;
+// Keybase pictures are ~360px; shrinking them to 22-72px in one step looks grainy. Load once, halve step by step
+// (smooth), then draw at the exact size x screen density. Works without CORS (the canvas is only shown, never read).
+const kbImg = new Map();
+function loadImg(url) {
+  if (!kbImg.has(url)) kbImg.set(url, new Promise((ok, no) => { const i = new Image(); i.decoding = 'async'; i.onload = () => ok(i); i.onerror = no; i.src = url; }));
+  return kbImg.get(url);
+}
+function crispAvatar(el, url) {
+  loadImg(url).then((img) => {
+    const css = el.getBoundingClientRect().width || 26, px = Math.max(16, Math.round(css * Math.min(3, window.devicePixelRatio || 1)));
+    let src = img, w = img.naturalWidth, h = img.naturalHeight; const side = Math.min(w, h);
+    let cur = document.createElement('canvas'); cur.width = cur.height = side;
+    let cx = cur.getContext('2d'); cx.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, side, side);
+    let size = side;
+    while (size / 2 >= px) {
+      const n = document.createElement('canvas'); n.width = n.height = Math.floor(size / 2);
+      const nx = n.getContext('2d'); nx.imageSmoothingEnabled = true; nx.imageSmoothingQuality = 'high';
+      nx.drawImage(cur, 0, 0, size, size, 0, 0, n.width, n.height); cur = n; size = n.width;
+    }
+    const out = document.createElement('canvas'); out.width = out.height = px;
+    const ox = out.getContext('2d'); ox.imageSmoothingEnabled = true; ox.imageSmoothingQuality = 'high';
+    ox.drawImage(cur, 0, 0, size, size, 0, 0, px, px);
+    out.className = 'av-img'; out.setAttribute('aria-hidden', 'true');
+    el.textContent = ''; el.appendChild(out); el.classList.add('pic'); el.style.background = 'var(--card)';
+  }).catch(() => {});
+}
 export function fillAvatars(root = document) {
   root.querySelectorAll('.av[data-kb]:not([data-done])').forEach((el) => {
     el.dataset.done = '1';
-    keybase(el.dataset.kb).then((url) => { if (url && /^https:\/\//.test(url)) { el.style.backgroundImage = `url("${url}")`; el.classList.add('pic'); el.textContent = ''; } });
+    keybase(el.dataset.kb).then((url) => { if (url && /^https:\/\//.test(url)) crispAvatar(el, url); });
   });
 }
